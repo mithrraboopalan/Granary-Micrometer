@@ -1,0 +1,934 @@
+(() => {
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+
+  // HUD elements
+  const elFlowRate = document.getElementById("flowRate");
+  const elTotalStore = document.getElementById("totalStore");
+  const elCarFill = document.getElementById("carFill");
+  const elDispatched = document.getElementById("dispatched");
+  const btnPause = document.getElementById("btnPause");
+  const liftSpeedInput = document.getElementById("liftSpeed");
+  const speedLabel = document.getElementById("speedLabel");
+  const gateBtns = Array.from(document.querySelectorAll(".gate-btn"));
+  const valveBtns = Array.from(document.querySelectorAll(".valve-btn"));
+  const btnDispatch = document.getElementById("btnDispatch");
+  const btnRefill = document.getElementById("btnRefill");
+  const btnMute = document.getElementById("btnMute");
+
+  // Audio (lazy Web Audio API)
+  let audioCtx = null;
+  let muted = false;
+  function ensureAudio() {
+    if (!audioCtx && !muted) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === "suspended" && !muted) {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+  function playTone(freq, duration = 0.08, type = "triangle", gainPeak = 0.05) {
+    if (muted || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(gainPeak, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(g);
+    g.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+  function playDispatchWhistle() {
+    if (muted || !audioCtx) return;
+    playTone(520, 0.22, "sine", 0.07);
+    setTimeout(() => playTone(660, 0.34, "sine", 0.07), 160);
+  }
+
+  // Virtual scene coordinates (aspect-preserving letterboxed or scaled fill)
+  const VW = 1280;
+  const VH = 720;
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    scale = Math.min(w / VW, h / VH);
+    offsetX = (w - VW * scale) * 0.5;
+    offsetY = (h - VH * scale) * 0.5;
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function toVirtual(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - offsetX) / scale,
+      y: (clientY - rect.top - offsetY) / scale,
+    };
+  }
+
+  // Game state
+  const state = {
+    time: 0,
+    paused: false,
+    liftSpeed: 1.0,
+    beltOffset: 0,
+    pitGrain: 180,        // grain waiting in receiving pit
+    activeGate: 0,        // 0=A, 1=B, 2=C
+    valves: [false, false, false],
+    spoutHeld: false,
+    silos: [
+      { id: "A", level: 55, cap: 100, x: 560, w: 96, topY: 225, bottomY: 452, color: "#d9b98b" },
+      { id: "B", level: 38, cap: 100, x: 690, w: 96, topY: 250, bottomY: 477, color: "#ccb18c" },
+      { id: "C", level: 72, cap: 100, x: 820, w: 96, topY: 275, bottomY: 502, color: "#c4a379" },
+    ],
+    car: {
+      x: 685,
+      targetX: 685,
+      fill: 0,
+      cap: 100,
+      leaving: false,
+      entering: false,
+    },
+    dispatched: 0,
+    spilled: 0,
+    flowRate: 0,
+    flowSmooth: 0,
+    toast: null,
+  };
+
+  // Ambient clouds
+  const clouds = Array.from({ length: 6 }, (_, i) => ({
+    x: i * 240 + Math.random() * 90,
+    y: 55 + Math.random() * 95,
+    s: 0.7 + Math.random() * 0.7,
+    v: 6 + Math.random() * 8,
+  }));
+
+  // Wheat stalks along terraces
+  const wheat = [];
+  const terraceRanges = [
+    { x1: 20, x2: 340, y: 268 },
+    { x1: 950, x2: 1260, y: 318 },
+    { x1: 40, x2: 245, y: 406 },
+    { x1: 985, x2: 1260, y: 468 },
+    { x1: 25, x2: 215, y: 540 },
+  ];
+  terraceRanges.forEach((tr) => {
+    for (let x = tr.x1; x < tr.x2; x += 9 + Math.random() * 6) {
+      wheat.push({
+        x,
+        y: tr.y,
+        h: 16 + Math.random() * 14,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  });
+
+  // Falling grain particles & dust puffs
+  const grains = [];
+  const dust = [];
+
+  function spawnGrain(x, y, vx, vy, targetY, siloIdx = -1, fromValve = false) {
+    if (grains.length > 520) return;
+    grains.push({
+      x,
+      y,
+      vx,
+      vy,
+      r: 2 + Math.random() * 1.4,
+      targetY,
+      siloIdx,
+      fromValve,
+      color: Math.random() > 0.4 ? "#f0b949" : "#dca033",
+    });
+  }
+
+  function spawnDust(x, y, count = 3) {
+    for (let i = 0; i < count; i++) {
+      if (dust.length > 140) return;
+      dust.push({
+        x: x + (Math.random() - 0.5) * 18,
+        y: y + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 28,
+        vy: -14 - Math.random() * 24,
+        r: 4 + Math.random() * 6,
+        alpha: 0.45,
+        life: 0,
+        maxLife: 0.7 + Math.random() * 0.6,
+      });
+    }
+  }
+
+  function showToast(text, color = "#f6c96c") {
+    state.toast = { text, color, timer: 2.2 };
+  }
+
+  // Hitboxes for canvas click interactions
+  const gateHitboxes = state.silos.map((s, i) => ({
+    i,
+    x: s.x + s.w / 2 - 22,
+    y: 165,
+    w: 44,
+    h: 34,
+  }));
+  const valveHitboxes = state.silos.map((s, i) => ({
+    i,
+    x: s.x + s.w / 2 - 24,
+    y: s.bottomY + 2,
+    w: 48,
+    h: 30,
+  }));
+
+  function syncButtons() {
+    gateBtns.forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.silo) === state.activeGate);
+    });
+    valveBtns.forEach((b) => {
+      const idx = Number(b.dataset.valve);
+      b.classList.toggle("valve-open", state.valves[idx]);
+    });
+    btnPause.textContent = state.paused ? "▶" : "⏸";
+    speedLabel.textContent = `${state.liftSpeed.toFixed(1)}×`;
+    btnMute.textContent = muted ? "🔇" : "🔊";
+  }
+
+  function setGate(idx) {
+    ensureAudio();
+    state.activeGate = idx;
+    playTone(280 + idx * 55, 0.07, "square", 0.03);
+    syncButtons();
+  }
+
+  function toggleValve(idx) {
+    ensureAudio();
+    state.valves[idx] = !state.valves[idx];
+    playTone(state.valves[idx] ? 360 : 210, 0.07, "triangle", 0.04);
+    syncButtons();
+  }
+
+  function dispatchCar() {
+    ensureAudio();
+    if (state.car.leaving || state.car.entering) return;
+    if (state.car.fill < 10) {
+      showToast("Fill the railcar before dispatching!", "#e69a5c");
+      return;
+    }
+    const pct = Math.round(state.car.fill);
+    state.dispatched += 1;
+    state.car.leaving = true;
+    state.car.targetX = 1480;
+    playDispatchWhistle();
+    spawnDust(state.car.x - 40, 610, 12);
+    if (pct >= 88 && pct <= 100) {
+      showToast(`Perfect load (${pct}%)! Car #${state.dispatched} dispatched`, "#8fe394");
+    } else if (pct > 100) {
+      showToast(`Overfilled (${pct}%)! Watch the micrometer dial`, "#f08c6e");
+    } else {
+      showToast(`Car #${state.dispatched} dispatched (${pct}%)`, "#f6c96c");
+    }
+  }
+
+  function refillPit() {
+    ensureAudio();
+    state.pitGrain = Math.min(260, state.pitGrain + 120);
+    spawnDust(345, 530, 10);
+    playTone(190, 0.14, "sawtooth", 0.035);
+    showToast("Fresh harvest delivered to receiving pit!", "#f6c96c");
+  }
+
+  // Controls events
+  btnPause.addEventListener("click", () => {
+    ensureAudio();
+    state.paused = !state.paused;
+    syncButtons();
+  });
+  liftSpeedInput.addEventListener("input", () => {
+    state.liftSpeed = parseFloat(liftSpeedInput.value);
+    syncButtons();
+  });
+  gateBtns.forEach((b) =>
+    b.addEventListener("click", () => setGate(Number(b.dataset.silo)))
+  );
+  valveBtns.forEach((b) =>
+    b.addEventListener("click", () => toggleValve(Number(b.dataset.valve)))
+  );
+  btnDispatch.addEventListener("click", dispatchCar);
+  btnRefill.addEventListener("click", refillPit);
+  btnMute.addEventListener("click", () => {
+    muted = !muted;
+    syncButtons();
+  });
+
+  // Canvas clicks
+  canvas.addEventListener("pointerdown", (e) => {
+    ensureAudio();
+    const p = toVirtual(e.clientX, e.clientY);
+    for (const hb of gateHitboxes) {
+      if (p.x >= hb.x && p.x <= hb.x + hb.w && p.y >= hb.y && p.y <= hb.y + hb.h) {
+        setGate(hb.i);
+        return;
+      }
+    }
+    for (const hb of valveHitboxes) {
+      if (p.x >= hb.x && p.x <= hb.x + hb.w && p.y >= hb.y && p.y <= hb.y + hb.h) {
+        toggleValve(hb.i);
+        return;
+      }
+    }
+    // Clicking the railcar dispatches if ready
+    if (p.x >= state.car.x - 105 && p.x <= state.car.x + 105 && p.y >= 540 && p.y <= 622) {
+      dispatchCar();
+    }
+    // Clicking the receiving pit drops a harvest boost
+    if (p.x >= 260 && p.x <= 410 && p.y >= 515 && p.y <= 590) {
+      refillPit();
+    }
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (k === "1") setGate(0);
+    else if (k === "2") setGate(1);
+    else if (k === "3") setGate(2);
+    else if (k === "q") toggleValve(0);
+    else if (k === "w") toggleValve(1);
+    else if (k === "e") toggleValve(2);
+    else if (k === "p") {
+      state.paused = !state.paused;
+      syncButtons();
+    } else if (k === "enter") {
+      dispatchCar();
+    } else if (k === " ") {
+      e.preventDefault();
+      state.spoutHeld = true;
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.key === " ") state.spoutHeld = false;
+  });
+
+  // Update simulation
+  let lastTs = performance.now();
+  function update(dt) {
+    state.time += dt;
+
+    // Move clouds
+    clouds.forEach((c) => {
+      c.x += c.v * dt;
+      if (c.x > VW + 120) c.x = -140;
+    });
+
+    if (state.toast) {
+      state.toast.timer -= dt;
+      if (state.toast.timer <= 0) state.toast = null;
+    }
+
+    // Railcar movement
+    if (state.car.leaving) {
+      state.car.x += 260 * dt;
+      if (state.car.x > 1460) {
+        state.car.leaving = false;
+        state.car.entering = true;
+        state.car.x = -220;
+        state.car.fill = 0;
+        state.car.targetX = 685;
+      }
+    } else if (state.car.entering) {
+      state.car.x += 240 * dt;
+      if (state.car.x >= state.car.targetX) {
+        state.car.x = state.car.targetX;
+        state.car.entering = false;
+      }
+    }
+
+    let instFlow = 0;
+
+    // Bucket elevator lifting from pit to active silo
+    if (!state.paused && state.liftSpeed > 0.01 && state.pitGrain > 0.2) {
+      state.beltOffset = (state.beltOffset + state.liftSpeed * 68 * dt) % 36;
+      const liftAmt = Math.min(state.pitGrain, state.liftSpeed * 12.5 * dt);
+      const targetSilo = state.silos[state.activeGate];
+      if (targetSilo.level < targetSilo.cap) {
+        const added = Math.min(liftAmt, targetSilo.cap - targetSilo.level);
+        state.pitGrain -= added;
+        targetSilo.level += added;
+        instFlow += added / Math.max(dt, 0.001);
+
+        // Spawn falling grain from distributor into selected silo
+        const sx = targetSilo.x + targetSilo.w * 0.5;
+        if (Math.random() < Math.min(1, state.liftSpeed * 0.85)) {
+          spawnGrain(
+            sx + (Math.random() - 0.5) * 12,
+            152,
+            (Math.random() - 0.5) * 18,
+            40 + Math.random() * 40,
+            targetSilo.topY + 10,
+            state.activeGate,
+            false
+          );
+        }
+      }
+    }
+
+    // Silo bottom valves pouring into bottom chute -> railcar spout
+    const carReady = !state.car.leaving && !state.car.entering;
+    state.silos.forEach((s, i) => {
+      const open = state.valves[i] || (state.spoutHeld && i === state.activeGate);
+      if (open && s.level > 0.05) {
+        const rate = 18 * dt;
+        const out = Math.min(s.level, rate);
+        s.level -= out;
+        instFlow += out / Math.max(dt, 0.001);
+
+        const sx = s.x + s.w * 0.5;
+        if (Math.random() < 0.9) {
+          spawnGrain(
+            sx + (Math.random() - 0.5) * 8,
+            s.bottomY + 20,
+            (Math.random() - 0.5) * 12,
+            90,
+            carReady ? 545 : 618,
+            i,
+            true
+          );
+        }
+        if (Math.random() < 0.16) {
+          spawnDust(sx, carReady ? 548 : 618, 1);
+        }
+
+        if (carReady) {
+          if (state.car.fill < 105) {
+            state.car.fill += out * 1.15;
+          } else {
+            state.spilled += out;
+          }
+        } else {
+          state.spilled += out;
+        }
+      }
+    });
+
+    // Smooth flow rate readout
+    state.flowSmooth += (instFlow * 2.4 - state.flowSmooth) * Math.min(1, dt * 6);
+
+    // Update particles
+    for (let i = grains.length - 1; i >= 0; i--) {
+      const g = grains[i];
+      g.vy += 420 * dt;
+      g.x += g.vx * dt;
+      g.y += g.vy * dt;
+      if (g.y >= g.targetY) {
+        if (g.fromValve && Math.random() < 0.25) spawnDust(g.x, g.targetY, 1);
+        grains.splice(i, 1);
+      }
+    }
+    for (let i = dust.length - 1; i >= 0; i--) {
+      const d = dust[i];
+      d.life += dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.r += 10 * dt;
+      d.alpha = Math.max(0, 0.42 * (1 - d.life / d.maxLife));
+      if (d.life >= d.maxLife) dust.splice(i, 1);
+    }
+
+    // Update HUD text
+    const totalPct =
+      (state.silos.reduce((sum, s) => sum + s.level, 0) /
+        state.silos.reduce((sum, s) => sum + s.cap, 0)) *
+      100;
+    elFlowRate.innerHTML = `${state.flowSmooth.toFixed(1)} <small>t/h</small>`;
+    elTotalStore.innerHTML = `${Math.round(totalPct)} <small>%</small>`;
+    elCarFill.innerHTML = `${Math.min(105, Math.round(state.car.fill))} <small>%</small>`;
+    elDispatched.textContent = `${state.dispatched}`;
+  }
+
+  // Drawing helpers
+  function drawSky() {
+    const g = ctx.createLinearGradient(0, 0, 0, VH);
+    g.addColorStop(0, "#3a5e7a");
+    g.addColorStop(0.32, "#7ca0ab");
+    g.addColorStop(0.58, "#e6be83");
+    g.addColorStop(0.82, "#f0cf99");
+    g.addColorStop(1, "#c89659");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VW, VH);
+
+    // Warm sun disc
+    const sunGrad = ctx.createRadialGradient(1040, 145, 16, 1040, 145, 155);
+    sunGrad.addColorStop(0, "rgba(255, 245, 200, 0.95)");
+    sunGrad.addColorStop(0.35, "rgba(255, 215, 130, 0.45)");
+    sunGrad.addColorStop(1, "rgba(255, 190, 100, 0)");
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(1040, 145, 155, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clouds
+    ctx.fillStyle = "rgba(255, 246, 228, 0.55)";
+    clouds.forEach((c) => {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.scale(c.s, c.s);
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.arc(26, -8, 32, 0, Math.PI * 2);
+      ctx.arc(58, -2, 24, 0, Math.PI * 2);
+      ctx.arc(24, 8, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Distant rolling hills
+    ctx.fillStyle = "#8a9b78";
+    ctx.beginPath();
+    ctx.moveTo(0, 320);
+    ctx.quadraticCurveTo(220, 210, 480, 270);
+    ctx.quadraticCurveTo(790, 180, 1040, 250);
+    ctx.quadraticCurveTo(1180, 220, VW, 260);
+    ctx.lineTo(VW, VH);
+    ctx.lineTo(0, VH);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#b99c62";
+    ctx.beginPath();
+    ctx.moveTo(0, 360);
+    ctx.quadraticCurveTo(320, 260, 620, 325);
+    ctx.quadraticCurveTo(940, 265, VW, 340);
+    ctx.lineTo(VW, VH);
+    ctx.lineTo(0, VH);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawTerraceBlock(x, y, w, h, stoneColor, grassColor) {
+    // Stone retaining wall
+    ctx.fillStyle = stoneColor;
+    ctx.fillRect(x, y, w, h);
+
+    // Subtle stone courses
+    ctx.strokeStyle = "rgba(40, 28, 18, 0.28)";
+    ctx.lineWidth = 1.5;
+    for (let row = y + 18; row < y + h; row += 18) {
+      ctx.beginPath();
+      ctx.moveTo(x, row);
+      ctx.lineTo(x + w, row);
+      ctx.stroke();
+      const offset = ((row - y) / 18) % 2 === 0 ? 0 : 22;
+      for (let col = x + offset; col < x + w; col += 44) {
+        ctx.beginPath();
+        ctx.moveTo(col, row - 18);
+        ctx.lineTo(col, row);
+        ctx.stroke();
+      }
+    }
+
+    // Top grass lip
+    ctx.fillStyle = grassColor;
+    ctx.fillRect(x - 4, y - 8, w + 8, 12);
+    ctx.fillStyle = "rgba(255, 240, 180, 0.25)";
+    ctx.fillRect(x - 4, y - 8, w + 8, 4);
+  }
+
+  function drawTerraces() {
+    // Upper terrace (left & right wings)
+    drawTerraceBlock(0, 274, 380, 140, "#8f7d67", "#7fa059");
+    drawTerraceBlock(920, 324, 360, 150, "#8a7660", "#769752");
+
+    // Middle terrace
+    drawTerraceBlock(0, 412, 430, 136, "#786653", "#6e8f4b");
+    drawTerraceBlock(950, 474, 330, 140, "#75634f", "#6a8a47");
+
+    // Silo stepped foundation terrace
+    drawTerraceBlock(440, 452, 515, 160, "#685847", "#7b8c52");
+
+    // Bottom rail yard terrace
+    ctx.fillStyle = "#5c4d3e";
+    ctx.fillRect(0, 610, VW, VH - 610);
+    ctx.fillStyle = "#8a7b68";
+    ctx.fillRect(0, 606, VW, 10);
+
+    // Lower grass strip on left
+    drawTerraceBlock(0, 546, 250, 64, "#675746", "#648244");
+
+    // Swaying wheat stalks
+    ctx.lineWidth = 2;
+    wheat.forEach((s) => {
+      const sway = Math.sin(state.time * 2.1 + s.phase) * 4;
+      ctx.strokeStyle = "#e3b549";
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.quadraticCurveTo(s.x + sway * 0.4, s.y - s.h * 0.5, s.x + sway, s.y - s.h);
+      ctx.stroke();
+      ctx.fillStyle = "#f4cd68";
+      ctx.beginPath();
+      ctx.ellipse(s.x + sway, s.y - s.h, 2.5, 5, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function drawReceivingPit() {
+    // Timber dump shed on middle-left terrace
+    ctx.fillStyle = "#6e4628";
+    ctx.fillRect(268, 475, 132, 72);
+    ctx.fillStyle = "#4d2f1a";
+    ctx.beginPath();
+    ctx.moveTo(256, 475);
+    ctx.lineTo(334, 438);
+    ctx.lineTo(412, 475);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hopper opening & grain mound
+    ctx.fillStyle = "#2b1d12";
+    ctx.fillRect(284, 522, 100, 26);
+
+    const moundRatio = Math.min(1, state.pitGrain / 180);
+    if (moundRatio > 0.02) {
+      ctx.fillStyle = "#e6aa3e";
+      ctx.beginPath();
+      ctx.moveTo(286, 546);
+      ctx.quadraticCurveTo(334, 546 - moundRatio * 34, 382, 546);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Label
+    ctx.fillStyle = "#f6e6c8";
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("RECEIVING PIT", 334, 464);
+  }
+
+  function drawBucketElevator() {
+    // Vertical elevator tower
+    const tx = 415;
+    const ty = 86;
+    const tw = 64;
+    const th = 468;
+
+    // Headhouse roof
+    ctx.fillStyle = "#8a4229";
+    ctx.beginPath();
+    ctx.moveTo(tx - 16, ty + 20);
+    ctx.lineTo(tx + tw / 2, ty - 18);
+    ctx.lineTo(tx + tw + 16, ty + 20);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tower casing
+    const grad = ctx.createLinearGradient(tx, ty, tx + tw, ty);
+    grad.addColorStop(0, "#754b2c");
+    grad.addColorStop(0.5, "#9c683d");
+    grad.addColorStop(1, "#694125");
+    ctx.fillStyle = grad;
+    ctx.fillRect(tx, ty + 18, tw, th - 18);
+
+    // Belt cutaway window
+    ctx.fillStyle = "#241911";
+    ctx.fillRect(tx + 14, ty + 48, 36, th - 66);
+
+    // Moving buckets
+    const startY = ty + 52;
+    const endY = ty + th - 26;
+    for (let y = startY + (state.beltOffset % 36); y < endY; y += 36) {
+      // Going up side (left)
+      ctx.fillStyle = "#d9c29c";
+      ctx.fillRect(tx + 18, y, 11, 8);
+      if (state.pitGrain > 1 && !state.paused && state.liftSpeed > 0.05) {
+        ctx.fillStyle = "#f2ba49";
+        ctx.fillRect(tx + 19, y - 3, 9, 4);
+      }
+      // Going down side (right)
+      ctx.fillStyle = "#8d7b63";
+      ctx.fillRect(tx + 35, endY - (y - startY), 11, 8);
+    }
+
+    // Horizontal overhead distributor gallery
+    ctx.fillStyle = "#5a4938";
+    ctx.fillRect(tx + tw - 2, 112, 468, 42);
+    ctx.fillStyle = "#8a4229";
+    ctx.fillRect(tx + tw - 4, 104, 474, 10);
+
+    // Micrometer gauge mounted on headhouse
+    drawMicrometerDial(tx + tw / 2, ty + 18);
+  }
+
+  function drawMicrometerDial(cx, cy) {
+    const r = 24;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = "#291e14";
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f5ebd4";
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ticks
+    ctx.strokeStyle = "#4d3a27";
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i <= 8; i++) {
+      const a = Math.PI * 0.75 + (i / 8) * Math.PI * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (r - 6), Math.sin(a) * (r - 6));
+      ctx.lineTo(Math.cos(a) * (r - 2), Math.sin(a) * (r - 2));
+      ctx.stroke();
+    }
+
+    // Needle based on flow rate
+    const norm = Math.min(1, state.flowSmooth / 90);
+    const angle = Math.PI * 0.75 + norm * Math.PI * 1.5;
+    ctx.strokeStyle = "#c8462a";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(angle) * (r - 5), Math.sin(angle) * (r - 5));
+    ctx.stroke();
+
+    ctx.fillStyle = "#291e14";
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSilos() {
+    state.silos.forEach((s, i) => {
+      const cx = s.x + s.w / 2;
+
+      // Overhead drop chute from distributor
+      ctx.fillStyle = i === state.activeGate ? "#d99b38" : "#615141";
+      ctx.fillRect(cx - 10, 152, 20, s.topY - 152);
+
+      // Interactive diverter gate badge
+      const gateActive = i === state.activeGate;
+      ctx.fillStyle = gateActive ? "#f0b949" : "#3a2c20";
+      ctx.strokeStyle = gateActive ? "#fff1c9" : "#a88f6d";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cx - 22, 165, 44, 30, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = gateActive ? "#23170b" : "#f0dfbe";
+      ctx.font = "bold 12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(gateActive ? `● ${s.id}` : s.id, cx, 184);
+
+      // Silo cylindrical body
+      const g = ctx.createLinearGradient(s.x, s.topY, s.x + s.w, s.topY);
+      g.addColorStop(0, "#8e7f6d");
+      g.addColorStop(0.32, "#dfd1ba");
+      g.addColorStop(0.7, "#c7b69d");
+      g.addColorStop(1, "#7d6e5d");
+      ctx.fillStyle = g;
+      ctx.fillRect(s.x, s.topY, s.w, s.bottomY - s.topY);
+
+      // Conical metal cap
+      ctx.fillStyle = "#6c7378";
+      ctx.beginPath();
+      ctx.moveTo(s.x - 4, s.topY);
+      ctx.lineTo(cx, s.topY - 26);
+      ctx.lineTo(s.x + s.w + 4, s.topY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Horizontal steel hoops
+      ctx.strokeStyle = "rgba(65, 55, 44, 0.45)";
+      ctx.lineWidth = 2;
+      for (let y = s.topY + 26; y < s.bottomY; y += 30) {
+        ctx.beginPath();
+        ctx.moveTo(s.x, y);
+        ctx.lineTo(s.x + s.w, y);
+        ctx.stroke();
+      }
+
+      // Cutaway grain level sight glass
+      const winX = cx - 16;
+      const winY = s.topY + 22;
+      const winW = 32;
+      const winH = s.bottomY - s.topY - 40;
+      ctx.fillStyle = "#2b2016";
+      ctx.fillRect(winX, winY, winW, winH);
+
+      const fillH = (s.level / s.cap) * (winH - 4);
+      const grainGrad = ctx.createLinearGradient(winX, winY, winX + winW, winY);
+      grainGrad.addColorStop(0, "#d89c2e");
+      grainGrad.addColorStop(0.5, "#f5c85b");
+      grainGrad.addColorStop(1, "#c88d24");
+      ctx.fillStyle = grainGrad;
+      ctx.fillRect(winX + 2, winY + winH - 2 - fillH, winW - 4, fillH);
+
+      ctx.strokeStyle = "#594836";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(winX, winY, winW, winH);
+
+      // Bottom valve button
+      const valveOpen = state.valves[i] || (state.spoutHeld && i === state.activeGate);
+      ctx.fillStyle = valveOpen ? "#5ca662" : "#403124";
+      ctx.strokeStyle = valveOpen ? "#a8eab0" : "#b39976";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cx - 24, s.bottomY + 2, 48, 28, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = valveOpen ? "#0f2412" : "#f5e6cb";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(valveOpen ? "OPEN" : `${s.id} ↓`, cx, s.bottomY + 20);
+
+      // Percentage label above silo
+      ctx.fillStyle = "#2c1e12";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(`${Math.round(s.level)}%`, cx, s.topY + 14);
+    });
+  }
+
+  function drawTracksAndCar() {
+    // Sleepers
+    ctx.fillStyle = "#3f2e20";
+    for (let x = 10; x < VW; x += 28) {
+      ctx.fillRect(x, 622, 14, 10);
+    }
+    // Steel rail
+    ctx.fillStyle = "#8a9299";
+    ctx.fillRect(0, 618, VW, 5);
+
+    // Railcar
+    const cx = state.car.x;
+    const cy = 544;
+    const cw = 216;
+    const ch = 64;
+
+    // Wheels
+    [-72, -46, 46, 72].forEach((dx) => {
+      ctx.fillStyle = "#262320";
+      ctx.beginPath();
+      ctx.arc(cx + dx, 614, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#5c5752";
+      ctx.beginPath();
+      ctx.arc(cx + dx, 614, 5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Hopper car body
+    ctx.fillStyle = "#8e3e28";
+    ctx.beginPath();
+    ctx.roundRect(cx - cw / 2, cy, cw, ch, 8);
+    ctx.fill();
+    ctx.strokeStyle = "#4d1f12";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Cutaway fill meter inside railcar
+    const innerX = cx - cw / 2 + 16;
+    const innerY = cy + 12;
+    const innerW = cw - 32;
+    const innerH = ch - 24;
+    ctx.fillStyle = "#2b1c12";
+    ctx.fillRect(innerX, innerY, innerW, innerH);
+
+    const pct = Math.min(1, state.car.fill / state.car.cap);
+    ctx.fillStyle = state.car.fill > 100 ? "#e06d44" : "#f0b949";
+    ctx.fillRect(innerX + 2, innerY + 2, (innerW - 4) * pct, innerH - 4);
+
+    // Target zone marker (90–100%)
+    ctx.strokeStyle = "#8fe394";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(innerX + innerW * 0.88, innerY, innerW * 0.12, innerH);
+
+    ctx.fillStyle = "#fff3dc";
+    ctx.font = "bold 12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`GRAIN CAR  ·  ${Math.min(105, Math.round(state.car.fill))}%`, cx, cy + 37);
+  }
+
+  function drawParticles() {
+    grains.forEach((g) => {
+      ctx.fillStyle = g.color;
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, g.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    dust.forEach((d) => {
+      ctx.fillStyle = `rgba(245, 224, 178, ${d.alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function drawToast() {
+    if (!state.toast) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, state.toast.timer);
+    ctx.font = "bold 14px sans-serif";
+    const tw = ctx.measureText(state.toast.text).width + 32;
+    const x = VW / 2 - tw / 2;
+    const y = 78;
+    ctx.fillStyle = "rgba(34, 24, 15, 0.9)";
+    ctx.strokeStyle = state.toast.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, tw, 34, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = state.toast.color;
+    ctx.textAlign = "center";
+    ctx.fillText(state.toast.text, VW / 2, y + 22);
+    ctx.restore();
+  }
+
+  function render() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    ctx.fillStyle = "#1e1812";
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+
+    drawSky();
+    drawTerraces();
+    drawReceivingPit();
+    drawBucketElevator();
+    drawSilos();
+    drawParticles();
+    drawTracksAndCar();
+    drawToast();
+
+    ctx.restore();
+  }
+
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  syncButtons();
+  requestAnimationFrame(loop);
+})();
