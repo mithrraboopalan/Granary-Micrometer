@@ -6,6 +6,7 @@
   const elFlowRate = document.getElementById("flowRate");
   const elTotalStore = document.getElementById("totalStore");
   const elCarFill = document.getElementById("carFill");
+  const elMarbleCount = document.getElementById("marbleCount");
   const elDispatched = document.getElementById("dispatched");
   const btnPause = document.getElementById("btnPause");
   const liftSpeedInput = document.getElementById("liftSpeed");
@@ -105,6 +106,8 @@
       entering: false,
     },
     dispatched: 0,
+    marblesCollected: 0,
+    marbleSpawnTimer: 0,
     spilled: 0,
     flowRate: 0,
     flowSmooth: 0,
@@ -181,6 +184,36 @@
   // Falling grain particles & dust puffs
   const grains = [];
   const dust = [];
+
+  // Rolling collectible marbles
+  const marbles = [];
+  const marblePalettes = [
+    { base: "#f5c451", hi: "#fff3c4", rim: "#9a6b14" }, // golden brass
+    { base: "#5ab0b5", hi: "#d4f7f7", rim: "#215a60" }, // verdigris teal
+    { base: "#df6e4a", hi: "#ffd9c8", rim: "#7c2c16" }, // terracotta ruby
+    { base: "#86c86e", hi: "#e2ffd6", rim: "#2f6b24" }, // harvest jade
+  ];
+
+  function spawnMarble(x, y, vx = 0) {
+    if (marbles.length >= 16) return;
+    const pal = marblePalettes[Math.floor(Math.random() * marblePalettes.length)];
+    marbles.push({
+      x,
+      y,
+      vx: vx || (Math.random() > 0.5 ? 1 : -1) * (48 + Math.random() * 68),
+      vy: -60 - Math.random() * 50,
+      r: 9,
+      angle: Math.random() * Math.PI * 2,
+      pal,
+      life: 0,
+    });
+  }
+
+  // Seed initial rolling marbles across terraces
+  spawnMarble(140, 240, 62);
+  spawnMarble(1060, 290, -58);
+  spawnMarble(610, 84, 72);
+  spawnMarble(260, 380, 55);
 
   function spawnGrain(x, y, vx, vy, targetY, siloIdx = -1, fromValve = false) {
     if (grains.length > 520) return;
@@ -534,6 +567,73 @@
     // Smooth flow rate readout
     state.flowSmooth += (instFlow * 2.4 - state.flowSmooth) * Math.min(1, dt * 6);
 
+    // Update rolling marbles & player collection
+    state.marbleSpawnTimer += dt;
+    if (state.marbleSpawnTimer >= 3.2) {
+      state.marbleSpawnTimer = 0;
+      const spawnPoints = [
+        { x: 120 + Math.random() * 180, y: 240, vx: 55 + Math.random() * 45 },
+        { x: 960 + Math.random() * 200, y: 290, vx: -(55 + Math.random() * 45) },
+        { x: 520 + Math.random() * 340, y: 80, vx: (Math.random() > 0.5 ? 1 : -1) * (60 + Math.random() * 45) },
+      ];
+      const sp = spawnPoints[Math.floor(Math.random() * spawnPoints.length)];
+      spawnMarble(sp.x, sp.y, sp.vx);
+    }
+
+    for (let i = marbles.length - 1; i >= 0; i--) {
+      const m = marbles[i];
+      m.life += dt;
+      const prevY = m.y;
+      m.vy += 880 * dt;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.angle += (m.vx * dt) / m.r;
+
+      // Wall bounces
+      if (m.x < m.r + 6) {
+        m.x = m.r + 6;
+        m.vx = Math.abs(m.vx) * 0.92;
+      } else if (m.x > VW - m.r - 6) {
+        m.x = VW - m.r - 6;
+        m.vx = -Math.abs(m.vx) * 0.92;
+      }
+
+      // Platform collisions & bouncing
+      for (const p of platforms) {
+        if (m.vy >= 0 && m.x >= p.x && m.x <= p.x + p.w) {
+          if (prevY + m.r <= p.y + 6 && m.y + m.r >= p.y) {
+            m.y = p.y - m.r;
+            if (Math.abs(m.vy) > 95) {
+              m.vy = -m.vy * 0.42;
+            } else {
+              m.vy = 0;
+            }
+          }
+        }
+      }
+
+      // Safety floor
+      if (m.y + m.r > 606) {
+        m.y = 606 - m.r;
+        m.vy = Math.abs(m.vy) > 95 ? -m.vy * 0.42 : 0;
+      }
+
+      // Keep gentle rolling momentum on ground
+      if (Math.abs(m.vx) < 28) {
+        m.vx += (m.vx >= 0 ? 1 : -1) * 20 * dt;
+      }
+
+      // Player collection check (circle vs player body)
+      const dx = m.x - pl.x;
+      const dy = m.y - (pl.y - 26);
+      if (dx * dx + dy * dy < 32 * 32) {
+        state.marblesCollected += 1;
+        spawnDust(m.x, m.y, 6);
+        playTone(620 + (state.marblesCollected % 5) * 70, 0.1, "sine", 0.055);
+        marbles.splice(i, 1);
+      }
+    }
+
     // Update particles
     for (let i = grains.length - 1; i >= 0; i--) {
       const g = grains[i];
@@ -563,6 +663,7 @@
     elFlowRate.innerHTML = `${state.flowSmooth.toFixed(1)} <small>t/h</small>`;
     elTotalStore.innerHTML = `${Math.round(totalPct)} <small>%</small>`;
     elCarFill.innerHTML = `${Math.min(105, Math.round(state.car.fill))} <small>%</small>`;
+    elMarbleCount.textContent = `${state.marblesCollected}`;
     elDispatched.textContent = `${state.dispatched}`;
   }
 
@@ -969,6 +1070,39 @@
     ctx.fillText(`GRAIN CAR  ·  ${Math.min(105, Math.round(state.car.fill))}%`, cx, cy + 37);
   }
 
+  function drawMarbles() {
+    marbles.forEach((m) => {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+
+      // Subtle ground contact shadow
+      ctx.fillStyle = "rgba(25, 16, 8, 0.3)";
+      ctx.beginPath();
+      ctx.ellipse(0, m.r - 1, m.r * 0.9, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating marble body
+      ctx.rotate(m.angle);
+      const grad = ctx.createRadialGradient(-3, -3, 1.5, 0, 0, m.r);
+      grad.addColorStop(0, m.pal.hi);
+      grad.addColorStop(0.55, m.pal.base);
+      grad.addColorStop(1, m.pal.rim);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Swirl stripe so rolling spin is readable
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.r * 0.52, -0.4, 1.3);
+      ctx.stroke();
+
+      ctx.restore();
+    });
+  }
+
   function drawParticles() {
     grains.forEach((g) => {
       ctx.fillStyle = g.color;
@@ -1084,6 +1218,7 @@
     drawSilos();
     drawParticles();
     drawTracksAndCar();
+    drawMarbles();
     drawPlayer();
     drawToast();
 
