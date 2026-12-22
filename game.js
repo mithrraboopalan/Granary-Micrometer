@@ -109,7 +109,19 @@
     flowRate: 0,
     flowSmooth: 0,
     toast: null,
+    player: {
+      x: 520,
+      y: 590,
+      vx: 0,
+      vy: 0,
+      speed: 220,
+      facing: 1, // 1 = right, -1 = left
+      walkPhase: 0,
+      moving: false,
+    },
   };
+
+  const keysDown = new Set();
 
   // Ambient clouds
   const clouds = Array.from({ length: 6 }, (_, i) => ({
@@ -302,32 +314,58 @@
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
-    if (e.repeat) return;
     const k = e.key.toLowerCase();
+    if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
+      e.preventDefault();
+    }
+    keysDown.add(k);
+    if (e.repeat) return;
     if (k === "1") setGate(0);
     else if (k === "2") setGate(1);
     else if (k === "3") setGate(2);
-    else if (k === "q") toggleValve(0);
-    else if (k === "w") toggleValve(1);
-    else if (k === "e") toggleValve(2);
+    else if (k === "z") toggleValve(0);
+    else if (k === "x") toggleValve(1);
+    else if (k === "c") toggleValve(2);
     else if (k === "p") {
       state.paused = !state.paused;
       syncButtons();
     } else if (k === "enter") {
       dispatchCar();
     } else if (k === " ") {
-      e.preventDefault();
       state.spoutHeld = true;
     }
   });
   window.addEventListener("keyup", (e) => {
-    if (e.key === " ") state.spoutHeld = false;
+    const k = e.key.toLowerCase();
+    keysDown.delete(k);
+    if (k === " ") state.spoutHeld = false;
   });
 
   // Update simulation
   let lastTs = performance.now();
   function update(dt) {
     state.time += dt;
+
+    // Four-direction player movement (WASD + Arrow keys)
+    let mx = 0;
+    let my = 0;
+    if (keysDown.has("a") || keysDown.has("arrowleft")) mx -= 1;
+    if (keysDown.has("d") || keysDown.has("arrowright")) mx += 1;
+    if (keysDown.has("w") || keysDown.has("arrowup")) my -= 1;
+    if (keysDown.has("s") || keysDown.has("arrowdown")) my += 1;
+    if (mx !== 0 && my !== 0) {
+      const inv = 1 / Math.SQRT2;
+      mx *= inv;
+      my *= inv;
+    }
+    const pl = state.player;
+    pl.vx = mx * pl.speed;
+    pl.vy = my * pl.speed;
+    pl.x = Math.max(24, Math.min(VW - 24, pl.x + pl.vx * dt));
+    pl.y = Math.max(130, Math.min(640, pl.y + pl.vy * dt));
+    pl.moving = mx !== 0 || my !== 0;
+    if (mx !== 0) pl.facing = mx > 0 ? 1 : -1;
+    if (pl.moving) pl.walkPhase += dt * 11;
 
     // Move clouds
     clouds.forEach((c) => {
@@ -878,6 +916,68 @@
     });
   }
 
+  function drawPlayer() {
+    const pl = state.player;
+    const bob = pl.moving ? Math.abs(Math.sin(pl.walkPhase)) * 4 : Math.sin(state.time * 2.5) * 1;
+    const legSwing = pl.moving ? Math.sin(pl.walkPhase) * 6 : 0;
+
+    ctx.save();
+    ctx.translate(pl.x, pl.y);
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(20, 14, 8, 0.35)";
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 15, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.scale(pl.facing, 1);
+
+    // Boots / legs
+    ctx.strokeStyle = "#3c2818";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-4, -14 - bob);
+    ctx.lineTo(-4 + legSwing, 0);
+    ctx.moveTo(4, -14 - bob);
+    ctx.lineTo(4 - legSwing, 0);
+    ctx.stroke();
+
+    // Overalls torso
+    ctx.fillStyle = "#3e6280";
+    ctx.beginPath();
+    ctx.roundRect(-10, -34 - bob, 20, 22, 5);
+    ctx.fill();
+    // Shirt collar / shoulder
+    ctx.fillStyle = "#c95b36";
+    ctx.fillRect(-10, -34 - bob, 20, 7);
+
+    // Head
+    ctx.fillStyle = "#f2cfa6";
+    ctx.beginPath();
+    ctx.arc(0, -44 - bob, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eye
+    ctx.fillStyle = "#2b1d12";
+    ctx.beginPath();
+    ctx.arc(4, -45 - bob, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Straw hat
+    ctx.fillStyle = "#e6b850";
+    ctx.beginPath();
+    ctx.ellipse(0, -51 - bob, 16, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(-9, -60 - bob, 18, 10, 4);
+    ctx.fill();
+    ctx.fillStyle = "#9e3f28";
+    ctx.fillRect(-9, -53 - bob, 18, 2.5);
+
+    ctx.restore();
+  }
+
   function drawToast() {
     if (!state.toast) return;
     ctx.save();
@@ -916,6 +1016,7 @@
     drawSilos();
     drawParticles();
     drawTracksAndCar();
+    drawPlayer();
     drawToast();
 
     ctx.restore();
