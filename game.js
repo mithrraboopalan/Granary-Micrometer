@@ -111,15 +111,42 @@
     toast: null,
     player: {
       x: 520,
-      y: 590,
+      y: 606,
       vx: 0,
       vy: 0,
-      speed: 220,
+      speed: 240,
+      jumpPower: 520,
+      gravity: 1280,
+      grounded: true,
+      coyote: 0,
+      dropTimer: 0,
       facing: 1, // 1 = right, -1 = left
       walkPhase: 0,
       moving: false,
     },
   };
+
+  // Solid / one-way terrace platforms aligned with the visual scene
+  const platforms = [
+    // Ground rail yard (solid floor)
+    { x: 0, y: 606, w: VW, oneWay: false },
+    // Lower-left grass terrace
+    { x: 0, y: 538, w: 254, oneWay: true },
+    // Middle-left terrace & receiving pit shed roof
+    { x: 0, y: 404, w: 434, oneWay: true },
+    { x: 264, y: 472, w: 140, oneWay: true },
+    // Middle-right & upper-right terraces
+    { x: 946, y: 466, w: 334, oneWay: true },
+    { x: 916, y: 316, w: 364, oneWay: true },
+    // Upper-left terrace
+    { x: 0, y: 266, w: 384, oneWay: true },
+    // Silo top ledges (A, B, C)
+    { x: 556, y: 225, w: 104, oneWay: true },
+    { x: 686, y: 250, w: 104, oneWay: true },
+    { x: 816, y: 275, w: 104, oneWay: true },
+    // Overhead distributor gallery walkway
+    { x: 477, y: 104, w: 474, oneWay: true },
+  ];
 
   const keysDown = new Set();
 
@@ -331,41 +358,82 @@
       syncButtons();
     } else if (k === "enter") {
       dispatchCar();
-    } else if (k === " ") {
-      state.spoutHeld = true;
+    } else if (k === "w" || k === "arrowup" || k === " ") {
+      triggerJump();
+    } else if (k === "s" || k === "arrowdown") {
+      if (state.player.grounded && state.player.y < 605) {
+        state.player.dropTimer = 0.22;
+        state.player.grounded = false;
+        state.player.vy = 60;
+      }
     }
   });
   window.addEventListener("keyup", (e) => {
     const k = e.key.toLowerCase();
     keysDown.delete(k);
-    if (k === " ") state.spoutHeld = false;
   });
+
+  function triggerJump() {
+    const pl = state.player;
+    if (pl.grounded || pl.coyote > 0) {
+      pl.vy = -pl.jumpPower;
+      pl.grounded = false;
+      pl.coyote = 0;
+      spawnDust(pl.x, pl.y, 4);
+      playTone(300, 0.08, "triangle", 0.03);
+    }
+  }
 
   // Update simulation
   let lastTs = performance.now();
   function update(dt) {
     state.time += dt;
 
-    // Four-direction player movement (WASD + Arrow keys)
+    // Platformer player movement, jumping, and platform collisions
+    const pl = state.player;
     let mx = 0;
-    let my = 0;
     if (keysDown.has("a") || keysDown.has("arrowleft")) mx -= 1;
     if (keysDown.has("d") || keysDown.has("arrowright")) mx += 1;
-    if (keysDown.has("w") || keysDown.has("arrowup")) my -= 1;
-    if (keysDown.has("s") || keysDown.has("arrowdown")) my += 1;
-    if (mx !== 0 && my !== 0) {
-      const inv = 1 / Math.SQRT2;
-      mx *= inv;
-      my *= inv;
-    }
-    const pl = state.player;
+
     pl.vx = mx * pl.speed;
-    pl.vy = my * pl.speed;
-    pl.x = Math.max(24, Math.min(VW - 24, pl.x + pl.vx * dt));
-    pl.y = Math.max(130, Math.min(640, pl.y + pl.vy * dt));
-    pl.moving = mx !== 0 || my !== 0;
+    pl.x = Math.max(20, Math.min(VW - 20, pl.x + pl.vx * dt));
+    pl.moving = mx !== 0;
     if (mx !== 0) pl.facing = mx > 0 ? 1 : -1;
-    if (pl.moving) pl.walkPhase += dt * 11;
+    if (pl.moving && pl.grounded) pl.walkPhase += dt * 11;
+
+    if (pl.dropTimer > 0) pl.dropTimer -= dt;
+    if (pl.grounded) {
+      pl.coyote = 0.12;
+    } else if (pl.coyote > 0) {
+      pl.coyote -= dt;
+    }
+
+    const prevY = pl.y;
+    pl.vy += pl.gravity * dt;
+    pl.y += pl.vy * dt;
+    pl.grounded = false;
+
+    if (pl.vy >= 0) {
+      for (const p of platforms) {
+        if (p.oneWay && pl.dropTimer > 0) continue;
+        const withinX = pl.x >= p.x - 10 && pl.x <= p.x + p.w + 10;
+        const crossedTop = prevY <= p.y + 4 && pl.y >= p.y;
+        if (withinX && crossedTop) {
+          if (pl.vy > 260) spawnDust(pl.x, p.y, 4);
+          pl.y = p.y;
+          pl.vy = 0;
+          pl.grounded = true;
+          break;
+        }
+      }
+    }
+
+    // Safety floor clamp
+    if (pl.y > 606) {
+      pl.y = 606;
+      pl.vy = 0;
+      pl.grounded = true;
+    }
 
     // Move clouds
     clouds.forEach((c) => {
