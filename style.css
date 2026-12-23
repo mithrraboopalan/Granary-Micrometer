@@ -108,6 +108,36 @@ html, body {
   color: #d8c098;
 }
 
+.phase-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 21px;
+}
+
+.phase-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  opacity: 0.32;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+.phase-dot.amber { background: #e8a838; }
+.phase-dot.coral { background: #e85a3c; }
+.phase-dot.teal  { background: #4fb8a8; }
+
+.phase-dot.active {
+  opacity: 1;
+  transform: scale(1.28);
+  border-color: #fff8e8;
+}
+
+.phase-dot.amber.active { box-shadow: 0 0 8px rgba(232, 168, 56, 0.85); }
+.phase-dot.coral.active { box-shadow: 0 0 8px rgba(232, 90, 60, 0.85); }
+.phase-dot.teal.active  { box-shadow: 0 0 8px rgba(79, 184, 168, 0.85); }
+
 .hud-controls {
   position: absolute;
   bottom: 36px;

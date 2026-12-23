@@ -7,6 +7,7 @@
   const elTotalStore = document.getElementById("totalStore");
   const elCarFill = document.getElementById("carFill");
   const elMarbleCount = document.getElementById("marbleCount");
+  const phaseDots = Array.from(document.querySelectorAll(".phase-dot"));
   const elDispatched = document.getElementById("dispatched");
   const btnPause = document.getElementById("btnPause");
   const liftSpeedInput = document.getElementById("liftSpeed");
@@ -876,6 +877,10 @@
     elCarFill.innerHTML = `${Math.min(105, Math.round(state.car.fill))} <small>%</small>`;
     elMarbleCount.textContent = `${state.marblesCollected}`;
     elDispatched.textContent = `${state.dispatched}`;
+    const activePhase = currentBarrierPhase();
+    phaseDots.forEach((dot, i) => {
+      dot.classList.toggle("active", i === activePhase);
+    });
   }
 
   // Drawing helpers
