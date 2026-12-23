@@ -200,6 +200,27 @@
     }
   });
 
+  // Clogged auger hopper obstacles on terraces & yard
+  const hoppers = [
+    { x: 210, y: 404, w: 54, h: 40, clogged: true,  spin: 0, jamTimer: 0 },
+    { x: 930, y: 606, w: 58, h: 42, clogged: true,  spin: 0, jamTimer: 0 },
+    { x: 1120, y: 316, w: 52, h: 38, clogged: false, spin: 0, jamTimer: 12 },
+  ];
+
+  function clearHopper(idx) {
+    const h = hoppers[idx];
+    if (!h || !h.clogged) return;
+    h.clogged = false;
+    h.jamTimer = 18 + Math.random() * 12;
+    spawnDust(h.x, h.y - h.h * 0.6, 10);
+    for (let i = 0; i < 10; i++) {
+      spawnGrain(h.x + (Math.random() - 0.5) * 16, h.y - h.h + 4, (Math.random() - 0.5) * 80, -80 - Math.random() * 50, h.y, -1, false);
+    }
+    playTone(440, 0.08, "triangle", 0.05);
+    setTimeout(() => playTone(580, 0.12, "sine", 0.05), 70);
+    showToast("Auger hopper unclogged!", "#8fe394");
+  }
+
   // Falling grain particles & dust puffs
   const grains = [];
   const dust = [];
@@ -404,6 +425,15 @@
         return;
       }
     }
+    for (let i = 0; i < hoppers.length; i++) {
+      const h = hoppers[i];
+      if (p.x >= h.x - h.w * 0.6 && p.x <= h.x + h.w * 0.6 && p.y >= h.y - h.h - 16 && p.y <= h.y + 4) {
+        if (h.clogged) {
+          clearHopper(i);
+          return;
+        }
+      }
+    }
     // Clicking the railcar dispatches if ready
     if (p.x >= state.car.x - 105 && p.x <= state.car.x + 105 && p.y >= 540 && p.y <= 622) {
       dispatchCar();
@@ -481,6 +511,15 @@
       syncButtons();
     } else if (k === "enter") {
       dispatchCar();
+    } else if (k === "f") {
+      const pl = state.player;
+      for (let i = 0; i < hoppers.length; i++) {
+        const h = hoppers[i];
+        if (h.clogged && Math.hypot(pl.x - h.x, pl.y - h.y) < 75) {
+          clearHopper(i);
+          break;
+        }
+      }
     } else if (k === "w" || k === "arrowup" || k === " ") {
       triggerJump();
     } else if (k === "s" || k === "arrowdown") {
@@ -678,6 +717,25 @@
     // Smooth flow rate readout
     state.flowSmooth += (instFlow * 2.4 - state.flowSmooth) * Math.min(1, dt * 6);
 
+    // Update clogged auger hopper obstacles
+    hoppers.forEach((h) => {
+      if (h.clogged) {
+        h.spin += Math.sin(state.time * 28) * 0.05; // jammed jitter
+        // Push player gently out if bumping a clogged hopper
+        const dx = pl.x - h.x;
+        const dy = (pl.y - 20) - (h.y - h.h * 0.5);
+        if (Math.abs(dx) < h.w * 0.52 + 12 && Math.abs(dy) < h.h * 0.6 + 14) {
+          pl.x = h.x + (dx >= 0 ? 1 : -1) * (h.w * 0.52 + 12);
+        }
+      } else {
+        h.spin += dt * 5.2;
+        h.jamTimer -= dt;
+        if (h.jamTimer <= 0) {
+          h.clogged = true;
+        }
+      }
+    });
+
     // Update rolling marbles & player collection
     state.marbleSpawnTimer += dt;
     if (state.marbleSpawnTimer >= 3.2) {
@@ -749,6 +807,18 @@
       // Keep gentle rolling momentum on ground
       if (Math.abs(m.vx) < 28) {
         m.vx += (m.vx >= 0 ? 1 : -1) * 20 * dt;
+      }
+
+      // Clogged auger hoppers block/bounce marbles
+      for (const h of hoppers) {
+        if (!h.clogged) continue;
+        const dx = m.x - h.x;
+        const dy = m.y - (h.y - h.h * 0.5);
+        if (Math.abs(dx) < h.w * 0.5 + m.r && Math.abs(dy) < h.h * 0.5 + m.r) {
+          m.x = h.x + (dx >= 0 ? 1 : -1) * (h.w * 0.5 + m.r + 1);
+          m.vx = (dx >= 0 ? 1 : -1) * Math.max(70, Math.abs(m.vx) * 0.9);
+          spawnDust(m.x, m.y, 2);
+        }
       }
 
       // Player collection check (circle vs player body)
@@ -996,6 +1066,64 @@
       ctx.fillStyle = "#f5d487";
       ctx.font = "bold 9px sans-serif";
       ctx.fillText(label, h.x, h.y + 22);
+    });
+  }
+
+  function drawHoppers() {
+    hoppers.forEach((h) => {
+      ctx.save();
+      ctx.translate(h.x, h.y);
+
+      // Tapered steel hopper body
+      ctx.fillStyle = h.clogged ? "#6d5246" : "#5e6a70";
+      ctx.strokeStyle = "#2b211a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-h.w * 0.5, -h.h);
+      ctx.lineTo(h.w * 0.5, -h.h);
+      ctx.lineTo(h.w * 0.28, -4);
+      ctx.lineTo(-h.w * 0.28, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Base flange
+      ctx.fillStyle = "#3a3129";
+      ctx.fillRect(-h.w * 0.34, -5, h.w * 0.68, 5);
+
+      // Spinning / jammed auger screw inside mouth
+      ctx.strokeStyle = h.clogged ? "#a88f75" : "#d9e1e6";
+      ctx.lineWidth = 3;
+      const offset = (h.spin * 6) % 10;
+      for (let ax = -h.w * 0.36 + offset; ax < h.w * 0.36; ax += 10) {
+        ctx.beginPath();
+        ctx.moveTo(ax, -h.h + 4);
+        ctx.lineTo(ax - 4, -h.h + 14);
+        ctx.stroke();
+      }
+
+      if (h.clogged) {
+        // Chunky grain jam mound
+        ctx.fillStyle = "#e0a238";
+        ctx.beginPath();
+        ctx.moveTo(-h.w * 0.42, -h.h);
+        ctx.quadraticCurveTo(0, -h.h - 14, h.w * 0.42, -h.h);
+        ctx.closePath();
+        ctx.fill();
+
+        // Pulsing jam warning lamp
+        const pulse = 0.55 + Math.sin(state.time * 8) * 0.45;
+        ctx.fillStyle = `rgba(235, 86, 56, ${pulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, -h.h - 18, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff3dc";
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("CLOG! [F]", 0, -h.h - 27);
+      }
+
+      ctx.restore();
     });
   }
 
@@ -1491,6 +1619,7 @@
     drawBucketElevator();
     drawSilos();
     drawBridges();
+    drawHoppers();
     drawParticles();
     drawTracksAndCar();
     drawMarbles();
