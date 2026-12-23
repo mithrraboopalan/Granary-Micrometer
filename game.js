@@ -164,9 +164,11 @@
 
   // Adjustable narrow bridges between terrace platforms (drag handle or scroll to tilt)
   const bridges = [
-    { id: "West", x1: 376, x2: 560, baseY: 250, tilt: -22, minTilt: -55, maxTilt: 65 },
-    { id: "Mid",  x1: 654, x2: 822, baseY: 260, tilt: 14,  minTilt: -50, maxTilt: 55 },
-    { id: "East", x1: 914, x2: 1050, baseY: 296, tilt: 20, minTilt: -55, maxTilt: 60 },
+    { id: "West",       x1: 376, x2: 560,  baseY: 250, tilt: -22, minTilt: -55, maxTilt: 65 },
+    { id: "Mid",        x1: 654, x2: 822,  baseY: 260, tilt: 14,  minTilt: -50, maxTilt: 55 },
+    { id: "East",       x1: 914, x2: 1050, baseY: 296, tilt: 20,  minTilt: -55, maxTilt: 60 },
+    { id: "Low West",   x1: 248, x2: 422,  baseY: 516, tilt: -16, minTilt: -48, maxTilt: 48 },
+    { id: "Low East",   x1: 944, x2: 1128, baseY: 448, tilt: 18,  minTilt: -48, maxTilt: 52 },
   ];
 
   function bridgeYAt(b, x) {
@@ -213,9 +215,11 @@
   // Each hopper has a target color phase (0=amber, 1=coral, 2=teal);
   // passage is allowed only when the global barrier color phase matches it.
   const hoppers = [
-    { x: 100, y: 266, w: 50, h: 36, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 2 },
-    { x: 210, y: 404, w: 54, h: 40, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 0 },
-    { x: 930, y: 606, w: 58, h: 42, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 1 },
+    { x: 100,  y: 266, w: 50, h: 36, clogged: true,  spin: 0, jamTimer: 0,  phaseIdx: 2 },
+    { x: 210,  y: 404, w: 54, h: 40, clogged: true,  spin: 0, jamTimer: 0,  phaseIdx: 0 },
+    { x: 620,  y: 104, w: 48, h: 34, clogged: true,  spin: 0, jamTimer: 0,  phaseIdx: 1 },
+    { x: 930,  y: 606, w: 58, h: 42, clogged: true,  spin: 0, jamTimer: 0,  phaseIdx: 1 },
+    { x: 1040, y: 466, w: 52, h: 38, clogged: true,  spin: 0, jamTimer: 0,  phaseIdx: 0 },
     { x: 1120, y: 316, w: 52, h: 38, clogged: false, spin: 0, jamTimer: 12, phaseIdx: 2 },
   ];
 
