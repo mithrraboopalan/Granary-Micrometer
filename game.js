@@ -8,6 +8,7 @@
   const elCarFill = document.getElementById("carFill");
   const elMarbleCount = document.getElementById("marbleCount");
   const phaseDots = Array.from(document.querySelectorAll(".phase-dot"));
+  const elGoalProgress = document.getElementById("goalProgress");
   const elDispatched = document.getElementById("dispatched");
   const btnPause = document.getElementById("btnPause");
   const liftSpeedInput = document.getElementById("liftSpeed");
@@ -111,6 +112,8 @@
     dispatched: 0,
     marblesCollected: 0,
     marbleSpawnTimer: 0,
+    hoppersCleared: 0,
+    victory: false,
     spilled: 0,
     flowRate: 0,
     flowSmooth: 0,
@@ -229,6 +232,7 @@
     if (!h || !h.clogged) return;
     h.clogged = false;
     h.jamTimer = 18 + Math.random() * 12;
+    state.hoppersCleared += 1;
     spawnDust(h.x, h.y - h.h * 0.6, 10);
     for (let i = 0; i < 10; i++) {
       spawnGrain(h.x + (Math.random() - 0.5) * 16, h.y - h.h + 4, (Math.random() - 0.5) * 80, -80 - Math.random() * 50, h.y, -1, false);
@@ -535,6 +539,8 @@
       syncButtons();
     } else if (k === "enter") {
       dispatchCar();
+    } else if (k === "r") {
+      resetLevel();
     } else if (k === "f") {
       const pl = state.player;
       for (let i = 0; i < hoppers.length; i++) {
@@ -558,6 +564,31 @@
     const k = e.key.toLowerCase();
     keysDown.delete(k);
   });
+
+  function resetLevel() {
+    state.marblesCollected = 0;
+    state.dispatched = 0;
+    state.hoppersCleared = 0;
+    state.victory = false;
+    state.car.fill = 0;
+    state.car.x = 685;
+    state.car.leaving = false;
+    state.car.entering = false;
+    state.pitGrain = 180;
+    state.player.x = 520;
+    state.player.y = 606;
+    state.player.vx = 0;
+    state.player.vy = 0;
+    hoppers.forEach((h, i) => {
+      h.clogged = i < 3;
+      h.jamTimer = 12;
+    });
+    marbles.length = 0;
+    spawnMarble(bridges[0].x1 + 10, bridgeYAt(bridges[0], bridges[0].x1 + 10) - 12, 130);
+    spawnMarble(bridges[1].x1 + 10, bridgeYAt(bridges[1], bridges[1].x1 + 10) - 12, 120);
+    spawnMarble(bridges[2].x2 - 10, bridgeYAt(bridges[2], bridges[2].x2 - 10) - 12, -125);
+    showToast("Final Level reset! Good luck!", "#f6c96c");
+  }
 
   function triggerJump() {
     const pl = state.player;
@@ -918,6 +949,16 @@
     elCarFill.innerHTML = `${Math.min(105, Math.round(state.car.fill))} <small>%</small>`;
     elMarbleCount.textContent = `${state.marblesCollected}`;
     elDispatched.textContent = `${state.dispatched}`;
+    const goalMarbles = state.marblesCollected >= 10;
+    const goalHoppers = state.hoppersCleared >= 3;
+    const goalCars = state.dispatched >= 2;
+    const doneCount = (goalMarbles ? 1 : 0) + (goalHoppers ? 1 : 0) + (goalCars ? 1 : 0);
+    elGoalProgress.textContent = `${doneCount}/3`;
+    if (doneCount === 3 && !state.victory) {
+      state.victory = true;
+      playDispatchWhistle();
+      showToast("FINAL LEVEL COMPLETE! Press R to replay", "#8fe394");
+    }
     const activePhase = currentBarrierPhase();
     phaseDots.forEach((dot, i) => {
       dot.classList.toggle("active", i === activePhase);
@@ -1736,6 +1777,32 @@
     ctx.restore();
   }
 
+  function drawVictoryOverlay() {
+    if (!state.victory) return;
+    ctx.save();
+    ctx.fillStyle = "rgba(24, 16, 10, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(VW / 2 - 210, VH / 2 - 78, 420, 156, 14);
+    ctx.fill();
+    ctx.strokeStyle = "#f6c96c";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = "#f6c96c";
+    ctx.font = "bold 24px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("FINAL LEVEL COMPLETE", VW / 2, VH / 2 - 28);
+
+    ctx.fillStyle = "#f5ead6";
+    ctx.font = "14px sans-serif";
+    ctx.fillText(`Marbles: ${state.marblesCollected}  ·  Hoppers Cleared: ${state.hoppersCleared}  ·  Cars: ${state.dispatched}`, VW / 2, VH / 2 + 8);
+
+    ctx.fillStyle = "#8fe394";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText("Press R to play again", VW / 2, VH / 2 + 46);
+    ctx.restore();
+  }
+
   function drawToast() {
     if (!state.toast) return;
     ctx.save();
@@ -1781,6 +1848,7 @@
     drawMarbles();
     drawPlayer();
     drawToast();
+    drawVictoryOverlay();
 
     ctx.restore();
   }
