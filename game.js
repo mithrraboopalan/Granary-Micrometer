@@ -238,6 +238,13 @@
     showToast("Auger hopper unclogged!", "#8fe394");
   }
 
+  // Moving hazard shuttles patrolling terraces & yard
+  const hazards = [
+    { x: 180, y: 404, minX: 46,  maxX: 370, vx: 115, r: 15, spin: 0 },
+    { x: 520, y: 606, minX: 390, maxX: 860, vx: 150, r: 16, spin: 0 },
+    { x: 1090, y: 316, minX: 950, maxX: 1244, vx: -125, r: 14, spin: 0 },
+  ];
+
   // Falling grain particles & dust puffs
   const grains = [];
   const dust = [];
@@ -756,15 +763,41 @@
       }
     });
 
+    // Update moving hazards
+    hazards.forEach((hz) => {
+      hz.x += hz.vx * dt;
+      hz.spin += (hz.vx * dt) * 0.12;
+      if (hz.x <= hz.minX) {
+        hz.x = hz.minX;
+        hz.vx = Math.abs(hz.vx);
+      } else if (hz.x >= hz.maxX) {
+        hz.x = hz.maxX;
+        hz.vx = -Math.abs(hz.vx);
+      }
+
+      // Check player collision with moving hazard
+      const dx = pl.x - hz.x;
+      const dy = (pl.y - 22) - (hz.y - hz.r);
+      if (dx * dx + dy * dy < (hz.r + 14) * (hz.r + 14)) {
+        const push = dx >= 0 ? 1 : -1;
+        pl.x = Math.max(24, Math.min(VW - 24, hz.x + push * (hz.r + 22)));
+        pl.vy = -260;
+        pl.grounded = false;
+        spawnDust(hz.x, hz.y - hz.r, 6);
+        playTone(150, 0.12, "sawtooth", 0.05);
+        showToast("Watch out for moving hazards!", "#e85a3c");
+      }
+    });
+
     // Update rolling marbles & player collection
     state.marbleSpawnTimer += dt;
-    if (state.marbleSpawnTimer >= 3.2) {
+    if (state.marbleSpawnTimer >= 2.1) {
       state.marbleSpawnTimer = 0;
       const spawnPoints = [
         // Feed directly onto the West, Mid, and East calibrated bridges
-        { x: bridges[0].x1 + 10, y: bridgeYAt(bridges[0], bridges[0].x1 + 10) - 12, vx: 72 },
-        { x: bridges[1].x1 + 10, y: bridgeYAt(bridges[1], bridges[1].x1 + 10) - 12, vx: 64 },
-        { x: bridges[2].x2 - 10, y: bridgeYAt(bridges[2], bridges[2].x2 - 10) - 12, vx: -68 },
+        { x: bridges[0].x1 + 10, y: bridgeYAt(bridges[0], bridges[0].x1 + 10) - 12, vx: 135 },
+        { x: bridges[1].x1 + 10, y: bridgeYAt(bridges[1], bridges[1].x1 + 10) - 12, vx: 125 },
+        { x: bridges[2].x2 - 10, y: bridgeYAt(bridges[2], bridges[2].x2 - 10) - 12, vx: -130 },
       ];
       const sp = spawnPoints[Math.floor(Math.random() * spawnPoints.length)];
       spawnMarble(sp.x, sp.y, sp.vx);
@@ -810,9 +843,9 @@
           if (m.vy >= 0 && onBridge) {
             m.y = by - m.r;
             const slope = (b.tilt * 2) / (b.x2 - b.x1);
-            m.vx += slope * 420 * dt;
-            // Gentle damping so rolling speed stays readable
-            m.vx = Math.max(-220, Math.min(220, m.vx));
+            m.vx += slope * 680 * dt;
+            // Faster rolling speed cap
+            m.vx = Math.max(-340, Math.min(340, m.vx));
             m.vy = 0;
           }
         }
@@ -1551,6 +1584,48 @@
     ctx.fillText(`GRAIN CAR  ·  ${Math.min(105, Math.round(state.car.fill))}%`, cx, cy + 37);
   }
 
+  function drawHazards() {
+    hazards.forEach((hz) => {
+      ctx.save();
+      ctx.translate(hz.x, hz.y - hz.r);
+
+      // Ground shadow
+      ctx.fillStyle = "rgba(25, 14, 8, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(0, hz.r + 1, hz.r * 0.95, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating hazard blade / chevron wheel
+      ctx.rotate(hz.spin);
+      ctx.fillStyle = "#c9422c";
+      ctx.strokeStyle = "#2b1610";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const spikes = 8;
+      for (let i = 0; i < spikes * 2; i++) {
+        const a = (i / (spikes * 2)) * Math.PI * 2;
+        const rad = i % 2 === 0 ? hz.r + 4 : hz.r - 3;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Caution hub
+      ctx.fillStyle = "#f5c451";
+      ctx.beginPath();
+      ctx.arc(0, 0, hz.r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#2b1d12";
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    });
+  }
+
   function drawMarbles() {
     marbles.forEach((m) => {
       ctx.save();
@@ -1702,6 +1777,7 @@
     drawHoppers();
     drawParticles();
     drawTracksAndCar();
+    drawHazards();
     drawMarbles();
     drawPlayer();
     drawToast();
