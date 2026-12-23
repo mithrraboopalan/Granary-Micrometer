@@ -824,15 +824,17 @@
         m.vx += (m.vx >= 0 ? 1 : -1) * 20 * dt;
       }
 
-      // Clogged auger hoppers block/bounce marbles only during non-matching color phases
+      // Block marble movement near clogged auger hoppers during non-matching color phases
       for (const h of hoppers) {
         if (!isHopperBlocking(h)) continue;
+        const padX = h.w * 0.5 + m.r + 14;
+        const padY = h.h * 0.65 + m.r + 6;
         const dx = m.x - h.x;
         const dy = m.y - (h.y - h.h * 0.5);
-        if (Math.abs(dx) < h.w * 0.5 + m.r && Math.abs(dy) < h.h * 0.5 + m.r) {
-          m.x = h.x + (dx >= 0 ? 1 : -1) * (h.w * 0.5 + m.r + 1);
-          m.vx = (dx >= 0 ? 1 : -1) * Math.max(70, Math.abs(m.vx) * 0.9);
-          spawnDust(m.x, m.y, 2);
+        if (Math.abs(dx) < padX && Math.abs(dy) < padY) {
+          m.x = h.x + (dx >= 0 ? 1 : -1) * (padX + 1);
+          m.vx = 0; // halt marble right beside the clogged hopper
+          spawnDust(m.x, m.y, 1);
         }
       }
 
