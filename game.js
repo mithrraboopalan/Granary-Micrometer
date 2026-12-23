@@ -93,9 +93,9 @@
     valves: [false, false, false],
     spoutHeld: false,
     silos: [
-      { id: "A", level: 55, cap: 100, x: 560, w: 96, topY: 225, bottomY: 452, color: "#d9b98b" },
-      { id: "B", level: 38, cap: 100, x: 690, w: 96, topY: 250, bottomY: 477, color: "#ccb18c" },
-      { id: "C", level: 72, cap: 100, x: 820, w: 96, topY: 275, bottomY: 502, color: "#c4a379" },
+      { id: "A", level: 55, cap: 100, x: 560, w: 96, topY: 225, bottomY: 452, color: "#d9b98b", thimblePos: 0 },
+      { id: "B", level: 38, cap: 100, x: 690, w: 96, topY: 250, bottomY: 477, color: "#ccb18c", thimblePos: 0 },
+      { id: "C", level: 72, cap: 100, x: 820, w: 96, topY: 275, bottomY: 502, color: "#c4a379", thimblePos: 0 },
     ],
     car: {
       x: 685,
@@ -265,6 +265,13 @@
     w: 48,
     h: 30,
   }));
+  const thimbleHitboxes = state.silos.map((s, i) => ({
+    i,
+    x: s.x + s.w / 2 + 24,
+    y: s.bottomY + 2,
+    w: 44,
+    h: 28,
+  }));
 
   function syncButtons() {
     gateBtns.forEach((b) => {
@@ -357,6 +364,12 @@
       }
     }
     for (const hb of valveHitboxes) {
+      if (p.x >= hb.x && p.x <= hb.x + hb.w && p.y >= hb.y && p.y <= hb.y + hb.h) {
+        toggleValve(hb.i);
+        return;
+      }
+    }
+    for (const hb of thimbleHitboxes) {
       if (p.x >= hb.x && p.x <= hb.x + hb.w && p.y >= hb.y && p.y <= hb.y + hb.h) {
         toggleValve(hb.i);
         return;
@@ -530,6 +543,8 @@
     const carReady = !state.car.leaving && !state.car.entering;
     state.silos.forEach((s, i) => {
       const open = state.valves[i] || (state.spoutHeld && i === state.activeGate);
+      const targetThimble = open ? 1 : 0;
+      s.thimblePos += (targetThimble - s.thimblePos) * Math.min(1, dt * 8);
       if (open && s.level > 0.05) {
         const rate = 18 * dt;
         const out = Math.min(s.level, rate);
@@ -1003,11 +1018,78 @@
       ctx.font = "bold 11px sans-serif";
       ctx.fillText(valveOpen ? "OPEN" : `${s.id} ↓`, cx, s.bottomY + 20);
 
+      // Machined micrometer screw-thimble beside each silo chute
+      drawScrewThimble(cx + 25, s.bottomY + 16, s.thimblePos, valveOpen);
+
       // Percentage label above silo
       ctx.fillStyle = "#2c1e12";
       ctx.font = "bold 11px sans-serif";
       ctx.fillText(`${Math.round(s.level)}%`, cx, s.topY + 14);
     });
+  }
+
+  function drawScrewThimble(x, y, pos, open) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Threaded steel spindle connecting into the chute valve
+    ctx.fillStyle = "#b8bfc4";
+    ctx.fillRect(0, -3, 18 + pos * 6, 6);
+    ctx.strokeStyle = "#4d5358";
+    ctx.lineWidth = 1;
+    for (let tx = 2; tx < 18 + pos * 6; tx += 3) {
+      ctx.beginPath();
+      ctx.moveTo(tx, -3);
+      ctx.lineTo(tx + 1.2, 3);
+      ctx.stroke();
+    }
+
+    // Graduated brass sleeve
+    ctx.fillStyle = "#c9a45c";
+    ctx.fillRect(10, -5, 10, 10);
+    ctx.strokeStyle = "#3f2e16";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(11, -3);
+    ctx.lineTo(19, -3);
+    ctx.moveTo(11, 0);
+    ctx.lineTo(19, 0);
+    ctx.moveTo(11, 3);
+    ctx.lineTo(19, 3);
+    ctx.stroke();
+
+    // Knurled rotating thimble head (slides outward when valve opens)
+    const headX = 18 + pos * 8;
+    const grad = ctx.createLinearGradient(headX, -9, headX, 9);
+    grad.addColorStop(0, open ? "#a8eab0" : "#e6c77b");
+    grad.addColorStop(0.5, open ? "#5ca662" : "#9c7b38");
+    grad.addColorStop(1, open ? "#2f6b35" : "#4f3a16");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(headX, -9, 14, 18, 3);
+    ctx.fill();
+    ctx.strokeStyle = "#2b1e10";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Knurling marks (shift subtly with pos)
+    ctx.strokeStyle = "rgba(30, 20, 10, 0.45)";
+    ctx.lineWidth = 1;
+    const shift = (pos * 6) % 3;
+    for (let ky = -6 + shift; ky <= 6; ky += 3) {
+      ctx.beginPath();
+      ctx.moveTo(headX + 2, ky);
+      ctx.lineTo(headX + 12, ky);
+      ctx.stroke();
+    }
+
+    // Ratchet tip cap
+    ctx.fillStyle = "#6c7378";
+    ctx.beginPath();
+    ctx.roundRect(headX + 14, -5, 5, 10, 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   function drawTracksAndCar() {
