@@ -17,7 +17,14 @@
   const valveBtns = Array.from(document.querySelectorAll(".valve-btn"));
   const btnDispatch = document.getElementById("btnDispatch");
   const btnRefill = document.getElementById("btnRefill");
+  const btnRestart = document.getElementById("btnRestart");
   const btnMute = document.getElementById("btnMute");
+  const victoryModal = document.getElementById("victoryModal");
+  const btnPlayAgain = document.getElementById("btnPlayAgain");
+  const elFinalMarbles = document.getElementById("finalMarbles");
+  const elFinalHoppers = document.getElementById("finalHoppers");
+  const elFinalCars = document.getElementById("finalCars");
+  const elFinalScore = document.getElementById("finalScore");
 
   // Audio (lazy Web Audio API)
   let audioCtx = null;
@@ -443,6 +450,8 @@
   );
   btnDispatch.addEventListener("click", dispatchCar);
   btnRefill.addEventListener("click", refillPit);
+  btnRestart.addEventListener("click", resetLevel);
+  btnPlayAgain.addEventListener("click", resetLevel);
   btnMute.addEventListener("click", () => {
     muted = !muted;
     syncButtons();
@@ -612,6 +621,7 @@
     });
     marbles.length = 0;
     confetti.length = 0;
+    victoryModal.classList.add("hidden");
     spawnMarble(bridges[0].x1 + 10, bridgeYAt(bridges[0], bridges[0].x1 + 10) - 12, 130);
     spawnMarble(bridges[1].x1 + 10, bridgeYAt(bridges[1], bridges[1].x1 + 10) - 12, 120);
     spawnMarble(bridges[2].x2 - 10, bridgeYAt(bridges[2], bridges[2].x2 - 10) - 12, -125);
@@ -1016,6 +1026,12 @@
 
     if (doneCount === 3 && !state.victory) {
       state.victory = true;
+      const totalScore = state.marblesCollected * 100 + state.hoppersCleared * 150 + state.dispatched * 300;
+      elFinalMarbles.textContent = `${state.marblesCollected}`;
+      elFinalHoppers.textContent = `${state.hoppersCleared}`;
+      elFinalCars.textContent = `${state.dispatched}`;
+      elFinalScore.textContent = `${totalScore}`;
+      victoryModal.classList.remove("hidden");
       playDispatchWhistle();
       spawnConfettiBurst(deliveryTarget.x, deliveryTarget.y - 60, 64);
       spawnConfettiBurst(VW * 0.5, VH * 0.35, 64);

@@ -85,10 +85,39 @@
         <div class="btn-row">
           <button id="btnDispatch" class="ctrl-btn accent">Dispatch ↵</button>
           <button id="btnRefill" class="ctrl-btn" title="Drop a fresh harvest truckload">＋ Harvest</button>
+          <button id="btnRestart" class="ctrl-btn" title="Restart level (R)">↺ Restart</button>
           <button id="btnMute" class="ctrl-btn" title="Toggle Sound">🔊</button>
         </div>
       </div>
     </aside>
+
+    <div id="victoryModal" class="modal hidden" role="dialog" aria-labelledby="victoryTitle">
+      <div class="modal-card">
+        <div class="modal-kicker">GRANARY MICROMETER</div>
+        <h2 id="victoryTitle">Level Complete!</h2>
+        <div class="score-grid">
+          <div class="score-item">
+            <span class="score-label">MARBLES</span>
+            <span class="score-val" id="finalMarbles">0</span>
+          </div>
+          <div class="score-item">
+            <span class="score-label">HOPPERS</span>
+            <span class="score-val" id="finalHoppers">0</span>
+          </div>
+          <div class="score-item">
+            <span class="score-label">CARS</span>
+            <span class="score-val" id="finalCars">0</span>
+          </div>
+          <div class="score-item total">
+            <span class="score-label">TOTAL SCORE</span>
+            <span class="score-val" id="finalScore">0</span>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button id="btnPlayAgain" class="ctrl-btn accent">↺ Play Again (R)</button>
+        </div>
+      </div>
+    </div>
 
     <div class="hud-hint">
       <b>A/D or ←/→</b> move · <b>W/↑/Space</b> jump · <b>S/↓</b> drop through · <b>1/2/3</b> route · <b>Z/X/C</b> release · <b>Enter</b> dispatch car
