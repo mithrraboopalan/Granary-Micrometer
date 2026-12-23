@@ -1069,13 +1069,21 @@
     });
   }
 
+  const barrierColors = [
+    { body: "#e8a838", glow: "232, 168, 56",  label: "#fff3c4" }, // amber
+    { body: "#e85a3c", glow: "232, 90, 60",   label: "#ffd9cc" }, // coral red
+    { body: "#4fb8a8", glow: "79, 184, 168",  label: "#d8fff8" }, // verdigris teal
+  ];
+
   function drawHoppers() {
+    const colorIdx = Math.floor(state.time * 1.1) % barrierColors.length;
+    const bc = barrierColors[colorIdx];
     hoppers.forEach((h) => {
       ctx.save();
       ctx.translate(h.x, h.y);
 
-      // Tapered steel hopper body
-      ctx.fillStyle = h.clogged ? "#6d5246" : "#5e6a70";
+      // Tapered steel hopper body (cycles through 3 barrier colors when clogged)
+      ctx.fillStyle = h.clogged ? bc.body : "#5e6a70";
       ctx.strokeStyle = "#2b211a";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -1092,7 +1100,7 @@
       ctx.fillRect(-h.w * 0.34, -5, h.w * 0.68, 5);
 
       // Spinning / jammed auger screw inside mouth
-      ctx.strokeStyle = h.clogged ? "#a88f75" : "#d9e1e6";
+      ctx.strokeStyle = h.clogged ? "#2b211a" : "#d9e1e6";
       ctx.lineWidth = 3;
       const offset = (h.spin * 6) % 10;
       for (let ax = -h.w * 0.36 + offset; ax < h.w * 0.36; ax += 10) {
@@ -1111,13 +1119,13 @@
         ctx.closePath();
         ctx.fill();
 
-        // Pulsing jam warning lamp
+        // Pulsing jam warning lamp matching the active barrier color
         const pulse = 0.55 + Math.sin(state.time * 8) * 0.45;
-        ctx.fillStyle = `rgba(235, 86, 56, ${pulse.toFixed(2)})`;
+        ctx.fillStyle = `rgba(${bc.glow}, ${pulse.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(0, -h.h - 18, 6, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#fff3dc";
+        ctx.fillStyle = bc.label;
         ctx.font = "bold 9px sans-serif";
         ctx.textAlign = "center";
         ctx.fillText("CLOG! [F]", 0, -h.h - 27);
