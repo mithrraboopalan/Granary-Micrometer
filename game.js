@@ -201,11 +201,21 @@
   });
 
   // Clogged auger hopper obstacles on terraces & yard
+  // Each hopper has a target color phase (0=amber, 1=coral, 2=teal);
+  // passage is allowed only when the global barrier color phase matches it.
   const hoppers = [
-    { x: 210, y: 404, w: 54, h: 40, clogged: true,  spin: 0, jamTimer: 0 },
-    { x: 930, y: 606, w: 58, h: 42, clogged: true,  spin: 0, jamTimer: 0 },
-    { x: 1120, y: 316, w: 52, h: 38, clogged: false, spin: 0, jamTimer: 12 },
+    { x: 210, y: 404, w: 54, h: 40, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 0 },
+    { x: 930, y: 606, w: 58, h: 42, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 1 },
+    { x: 1120, y: 316, w: 52, h: 38, clogged: false, spin: 0, jamTimer: 12, phaseIdx: 2 },
   ];
+
+  function currentBarrierPhase() {
+    return Math.floor(state.time * 1.1) % barrierColors.length;
+  }
+
+  function isHopperBlocking(h) {
+    return h.clogged && currentBarrierPhase() !== h.phaseIdx;
+  }
 
   function clearHopper(idx) {
     const h = hoppers[idx];
@@ -719,13 +729,16 @@
 
     // Update clogged auger hopper obstacles
     hoppers.forEach((h) => {
+      const blocking = isHopperBlocking(h);
       if (h.clogged) {
         h.spin += Math.sin(state.time * 28) * 0.05; // jammed jitter
-        // Push player gently out if bumping a clogged hopper
-        const dx = pl.x - h.x;
-        const dy = (pl.y - 20) - (h.y - h.h * 0.5);
-        if (Math.abs(dx) < h.w * 0.52 + 12 && Math.abs(dy) < h.h * 0.6 + 14) {
-          pl.x = h.x + (dx >= 0 ? 1 : -1) * (h.w * 0.52 + 12);
+        // Only push player out during non-matching color phases
+        if (blocking) {
+          const dx = pl.x - h.x;
+          const dy = (pl.y - 20) - (h.y - h.h * 0.5);
+          if (Math.abs(dx) < h.w * 0.52 + 12 && Math.abs(dy) < h.h * 0.6 + 14) {
+            pl.x = h.x + (dx >= 0 ? 1 : -1) * (h.w * 0.52 + 12);
+          }
         }
       } else {
         h.spin += dt * 5.2;
@@ -809,9 +822,9 @@
         m.vx += (m.vx >= 0 ? 1 : -1) * 20 * dt;
       }
 
-      // Clogged auger hoppers block/bounce marbles
+      // Clogged auger hoppers block/bounce marbles only during non-matching color phases
       for (const h of hoppers) {
-        if (!h.clogged) continue;
+        if (!isHopperBlocking(h)) continue;
         const dx = m.x - h.x;
         const dy = m.y - (h.y - h.h * 0.5);
         if (Math.abs(dx) < h.w * 0.5 + m.r && Math.abs(dy) < h.h * 0.5 + m.r) {
@@ -1076,16 +1089,23 @@
   ];
 
   function drawHoppers() {
-    const colorIdx = Math.floor(state.time * 1.1) % barrierColors.length;
-    const bc = barrierColors[colorIdx];
+    const activePhase = currentBarrierPhase();
+    const activeColor = barrierColors[activePhase];
     hoppers.forEach((h) => {
+      const bc = barrierColors[h.phaseIdx];
+      const passable = !isHopperBlocking(h);
       ctx.save();
       ctx.translate(h.x, h.y);
 
-      // Tapered steel hopper body (cycles through 3 barrier colors when clogged)
+      if (h.clogged && passable) {
+        ctx.globalAlpha = 0.48;
+      }
+
+      // Tapered steel hopper body (shows its assigned barrier color when clogged)
       ctx.fillStyle = h.clogged ? bc.body : "#5e6a70";
-      ctx.strokeStyle = "#2b211a";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = h.clogged && passable ? activeColor.label : "#2b211a";
+      ctx.lineWidth = h.clogged && passable ? 2.5 : 2;
+      if (h.clogged && passable) ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(-h.w * 0.5, -h.h);
       ctx.lineTo(h.w * 0.5, -h.h);
@@ -1094,6 +1114,7 @@
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.setLineDash([]);
 
       // Base flange
       ctx.fillStyle = "#3a3129";
@@ -1111,6 +1132,7 @@
       }
 
       if (h.clogged) {
+        ctx.globalAlpha = 1;
         // Chunky grain jam mound
         ctx.fillStyle = "#e0a238";
         ctx.beginPath();
@@ -1119,16 +1141,16 @@
         ctx.closePath();
         ctx.fill();
 
-        // Pulsing jam warning lamp matching the active barrier color
-        const pulse = 0.55 + Math.sin(state.time * 8) * 0.45;
+        // Pulsing jam warning lamp matching the hopper's color phase
+        const pulse = passable ? 0.95 : 0.55 + Math.sin(state.time * 8) * 0.45;
         ctx.fillStyle = `rgba(${bc.glow}, ${pulse.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(0, -h.h - 18, 6, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = bc.label;
+        ctx.fillStyle = passable ? "#c9ffd0" : bc.label;
         ctx.font = "bold 9px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("CLOG! [F]", 0, -h.h - 27);
+        ctx.fillText(passable ? "PASS" : "CLOG! [F]", 0, -h.h - 27);
       }
 
       ctx.restore();
