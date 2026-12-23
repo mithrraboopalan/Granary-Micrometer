@@ -93,6 +93,7 @@
     valves: [false, false, false],
     spoutHeld: false,
     dragThimble: null,    // { idx, startY, startPos }
+    dragBridge: null,     // { idx, startY, startTilt }
     silos: [
       { id: "A", level: 55, cap: 100, x: 560, w: 96, topY: 225, bottomY: 452, color: "#d9b98b", thimblePos: 0, thimbleAngle: 0 },
       { id: "B", level: 38, cap: 100, x: 690, w: 96, topY: 250, bottomY: 477, color: "#ccb18c", thimblePos: 0, thimbleAngle: 0 },
@@ -151,6 +152,23 @@
     // Overhead distributor gallery walkway
     { x: 477, y: 104, w: 474, oneWay: true },
   ];
+
+  // Adjustable narrow bridges between terrace platforms (drag handle or scroll to tilt)
+  const bridges = [
+    { id: "West", x1: 376, x2: 560, baseY: 250, tilt: -22, minTilt: -55, maxTilt: 65 },
+    { id: "Mid",  x1: 654, x2: 822, baseY: 260, tilt: 14,  minTilt: -50, maxTilt: 55 },
+    { id: "East", x1: 914, x2: 1050, baseY: 296, tilt: 20, minTilt: -55, maxTilt: 60 },
+  ];
+
+  function bridgeYAt(b, x) {
+    const t = (x - b.x1) / (b.x2 - b.x1);
+    return b.baseY + (t - 0.5) * b.tilt * 2;
+  }
+
+  function bridgeHandle(b) {
+    const cx = (b.x1 + b.x2) * 0.5;
+    return { x: cx, y: bridgeYAt(b, cx) };
+  }
 
   const keysDown = new Set();
 
@@ -378,6 +396,14 @@
         return;
       }
     }
+    for (let i = 0; i < bridges.length; i++) {
+      const h = bridgeHandle(bridges[i]);
+      if (Math.hypot(p.x - h.x, p.y - h.y) <= 18) {
+        state.dragBridge = { idx: i, startY: p.y, startTilt: bridges[i].tilt };
+        canvas.setPointerCapture?.(e.pointerId);
+        return;
+      }
+    }
     // Clicking the railcar dispatches if ready
     if (p.x >= state.car.x - 105 && p.x <= state.car.x + 105 && p.y >= 540 && p.y <= 622) {
       dispatchCar();
@@ -388,10 +414,16 @@
     }
   });
 
-  // Drag to rotate screw-thimbles
+  // Drag to rotate screw-thimbles or adjust narrow bridges
   canvas.addEventListener("pointermove", (e) => {
-    if (!state.dragThimble) return;
     const p = toVirtual(e.clientX, e.clientY);
+    if (state.dragBridge) {
+      const { idx, startY, startTilt } = state.dragBridge;
+      const b = bridges[idx];
+      b.tilt = Math.max(b.minTilt, Math.min(b.maxTilt, startTilt + (p.y - startY) * 0.9));
+      return;
+    }
+    if (!state.dragThimble) return;
     const { idx, startY, startX, startPos } = state.dragThimble;
     const delta = ((startY - p.y) + (p.x - startX) * 0.8) / 90;
     const nextPos = Math.max(0, Math.min(1, startPos + delta));
@@ -405,6 +437,7 @@
 
   function endThimbleDrag() {
     state.dragThimble = null;
+    state.dragBridge = null;
   }
   canvas.addEventListener("pointerup", endThimbleDrag);
   canvas.addEventListener("pointercancel", endThimbleDrag);
@@ -514,6 +547,20 @@
           pl.vy = 0;
           pl.grounded = true;
           break;
+        }
+      }
+      if (!pl.grounded && pl.dropTimer <= 0) {
+        for (const b of bridges) {
+          if (pl.x >= b.x1 - 6 && pl.x <= b.x2 + 6) {
+            const by = bridgeYAt(b, Math.max(b.x1, Math.min(b.x2, pl.x)));
+            if (prevY <= by + 6 && pl.y >= by - 2) {
+              if (pl.vy > 260) spawnDust(pl.x, by, 3);
+              pl.y = by;
+              pl.vy = 0;
+              pl.grounded = true;
+              break;
+            }
+          }
         }
       }
     }
@@ -672,6 +719,19 @@
             } else {
               m.vy = 0;
             }
+          }
+        }
+      }
+
+      // Adjustable narrow bridge collisions (marbles roll along slope)
+      for (const b of bridges) {
+        if (m.x >= b.x1 && m.x <= b.x2) {
+          const by = bridgeYAt(b, m.x);
+          if (m.vy >= 0 && prevY + m.r <= by + 8 && m.y + m.r >= by - 2) {
+            m.y = by - m.r;
+            const slope = (b.tilt * 2) / (b.x2 - b.x1);
+            m.vx += slope * 380 * dt;
+            m.vy = Math.abs(m.vy) > 95 ? -m.vy * 0.35 : 0;
           }
         }
       }
@@ -853,6 +913,54 @@
       ctx.beginPath();
       ctx.ellipse(s.x + sway, s.y - s.h, 2.5, 5, 0.25, 0, Math.PI * 2);
       ctx.fill();
+    });
+  }
+
+  function drawBridges() {
+    bridges.forEach((b, i) => {
+      const y1 = bridgeYAt(b, b.x1);
+      const y2 = bridgeYAt(b, b.x2);
+      const h = bridgeHandle(b);
+      const active = state.dragBridge && state.dragBridge.idx === i;
+
+      // Subtle under-deck steel truss
+      ctx.strokeStyle = "#4d5257";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, y1 + 4);
+      ctx.lineTo(b.x2, y2 + 4);
+      ctx.stroke();
+
+      // Narrow timber plank deck
+      ctx.strokeStyle = "#9c6d3e";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(b.x1, y1);
+      ctx.lineTo(b.x2, y2);
+      ctx.stroke();
+
+      // Top highlight edge
+      ctx.strokeStyle = "#e0ba82";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, y1 - 3);
+      ctx.lineTo(b.x2, y2 - 3);
+      ctx.stroke();
+
+      // Center brass adjustment knob
+      ctx.fillStyle = active ? "#a8eab0" : "#e6b850";
+      ctx.strokeStyle = "#2b1d12";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#2b1d12";
+      ctx.font = "bold 10px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("↕", h.x, h.y + 3.5);
     });
   }
 
@@ -1347,6 +1455,7 @@
     drawReceivingPit();
     drawBucketElevator();
     drawSilos();
+    drawBridges();
     drawParticles();
     drawTracksAndCar();
     drawMarbles();
