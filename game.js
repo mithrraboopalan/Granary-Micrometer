@@ -205,6 +205,7 @@
   // Each hopper has a target color phase (0=amber, 1=coral, 2=teal);
   // passage is allowed only when the global barrier color phase matches it.
   const hoppers = [
+    { x: 100, y: 266, w: 50, h: 36, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 2 },
     { x: 210, y: 404, w: 54, h: 40, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 0 },
     { x: 930, y: 606, w: 58, h: 42, clogged: true,  spin: 0, jamTimer: 0, phaseIdx: 1 },
     { x: 1120, y: 316, w: 52, h: 38, clogged: false, spin: 0, jamTimer: 12, phaseIdx: 2 },
