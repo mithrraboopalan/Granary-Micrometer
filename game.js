@@ -92,10 +92,11 @@
     activeGate: 0,        // 0=A, 1=B, 2=C
     valves: [false, false, false],
     spoutHeld: false,
+    dragThimble: null,    // { idx, startY, startPos }
     silos: [
-      { id: "A", level: 55, cap: 100, x: 560, w: 96, topY: 225, bottomY: 452, color: "#d9b98b", thimblePos: 0 },
-      { id: "B", level: 38, cap: 100, x: 690, w: 96, topY: 250, bottomY: 477, color: "#ccb18c", thimblePos: 0 },
-      { id: "C", level: 72, cap: 100, x: 820, w: 96, topY: 275, bottomY: 502, color: "#c4a379", thimblePos: 0 },
+      { id: "A", level: 55, cap: 100, x: 560, w: 96, topY: 225, bottomY: 452, color: "#d9b98b", thimblePos: 0, thimbleAngle: 0 },
+      { id: "B", level: 38, cap: 100, x: 690, w: 96, topY: 250, bottomY: 477, color: "#ccb18c", thimblePos: 0, thimbleAngle: 0 },
+      { id: "C", level: 72, cap: 100, x: 820, w: 96, topY: 275, bottomY: 502, color: "#c4a379", thimblePos: 0, thimbleAngle: 0 },
     ],
     car: {
       x: 685,
@@ -371,7 +372,9 @@
     }
     for (const hb of thimbleHitboxes) {
       if (p.x >= hb.x && p.x <= hb.x + hb.w && p.y >= hb.y && p.y <= hb.y + hb.h) {
-        toggleValve(hb.i);
+        const s = state.silos[hb.i];
+        state.dragThimble = { idx: hb.i, startY: p.y, startX: p.x, startPos: s.thimblePos };
+        canvas.setPointerCapture?.(e.pointerId);
         return;
       }
     }
@@ -384,6 +387,47 @@
       refillPit();
     }
   });
+
+  // Drag to rotate screw-thimbles
+  canvas.addEventListener("pointermove", (e) => {
+    if (!state.dragThimble) return;
+    const p = toVirtual(e.clientX, e.clientY);
+    const { idx, startY, startX, startPos } = state.dragThimble;
+    const delta = ((startY - p.y) + (p.x - startX) * 0.8) / 90;
+    const nextPos = Math.max(0, Math.min(1, startPos + delta));
+    const s = state.silos[idx];
+    const diff = nextPos - s.thimblePos;
+    s.thimblePos = nextPos;
+    s.thimbleAngle += diff * Math.PI * 6;
+    state.valves[idx] = nextPos > 0.04;
+    syncButtons();
+  });
+
+  function endThimbleDrag() {
+    state.dragThimble = null;
+  }
+  canvas.addEventListener("pointerup", endThimbleDrag);
+  canvas.addEventListener("pointercancel", endThimbleDrag);
+
+  // Scroll wheel over a screw-thimble to fine-rotate it
+  canvas.addEventListener("wheel", (e) => {
+    const p = toVirtual(e.clientX, e.clientY);
+    for (const hb of thimbleHitboxes) {
+      if (p.x >= hb.x && p.x <= hb.x + hb.w && p.y >= hb.y && p.y <= hb.y + hb.h) {
+        e.preventDefault();
+        ensureAudio();
+        const s = state.silos[hb.i];
+        const step = e.deltaY < 0 ? 0.1 : -0.1;
+        const nextPos = Math.max(0, Math.min(1, s.thimblePos + step));
+        s.thimbleAngle += (nextPos - s.thimblePos) * Math.PI * 6;
+        s.thimblePos = nextPos;
+        state.valves[hb.i] = nextPos > 0.04;
+        playTone(300 + nextPos * 240, 0.035, "triangle", 0.025);
+        syncButtons();
+        return;
+      }
+    }
+  }, { passive: false });
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
@@ -542,11 +586,16 @@
     // Silo bottom valves pouring into bottom chute -> railcar spout
     const carReady = !state.car.leaving && !state.car.entering;
     state.silos.forEach((s, i) => {
-      const open = state.valves[i] || (state.spoutHeld && i === state.activeGate);
-      const targetThimble = open ? 1 : 0;
-      s.thimblePos += (targetThimble - s.thimblePos) * Math.min(1, dt * 8);
-      if (open && s.level > 0.05) {
-        const rate = 18 * dt;
+      const isDragging = state.dragThimble && state.dragThimble.idx === i;
+      if (!isDragging) {
+        const targetThimble = (state.valves[i] || (state.spoutHeld && i === state.activeGate)) ? Math.max(s.thimblePos, state.valves[i] ? (s.thimblePos > 0.04 ? s.thimblePos : 1) : 1) : 0;
+        const prev = s.thimblePos;
+        s.thimblePos += (targetThimble - s.thimblePos) * Math.min(1, dt * 8);
+        s.thimbleAngle += (s.thimblePos - prev) * Math.PI * 6;
+      }
+      const openAmt = state.spoutHeld && i === state.activeGate ? Math.max(s.thimblePos, 1) : s.thimblePos;
+      if (openAmt > 0.04 && s.level > 0.05) {
+        const rate = 20 * openAmt * dt;
         const out = Math.min(s.level, rate);
         s.level -= out;
         instFlow += out / Math.max(dt, 0.001);
@@ -1019,7 +1068,7 @@
       ctx.fillText(valveOpen ? "OPEN" : `${s.id} ↓`, cx, s.bottomY + 20);
 
       // Machined micrometer screw-thimble beside each silo chute
-      drawScrewThimble(cx + 25, s.bottomY + 16, s.thimblePos, valveOpen);
+      drawScrewThimble(cx + 25, s.bottomY + 16, s.thimblePos, s.thimbleAngle, valveOpen);
 
       // Percentage label above silo
       ctx.fillStyle = "#2c1e12";
@@ -1028,7 +1077,7 @@
     });
   }
 
-  function drawScrewThimble(x, y, pos, open) {
+  function drawScrewThimble(x, y, pos, angle, open) {
     ctx.save();
     ctx.translate(x, y);
 
@@ -1072,10 +1121,10 @@
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // Knurling marks (shift subtly with pos)
-    ctx.strokeStyle = "rgba(30, 20, 10, 0.45)";
+    // Knurling marks (rotate smoothly with thimble angle)
+    ctx.strokeStyle = "rgba(30, 20, 10, 0.5)";
     ctx.lineWidth = 1;
-    const shift = (pos * 6) % 3;
+    const shift = (((angle * 1.4) % 3) + 3) % 3;
     for (let ky = -6 + shift; ky <= 6; ky += 3) {
       ctx.beginPath();
       ctx.moveTo(headX + 2, ky);
