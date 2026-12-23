@@ -152,6 +152,11 @@
     { x: 816, y: 275, w: 104, oneWay: true },
     // Overhead distributor gallery walkway
     { x: 477, y: 104, w: 474, oneWay: true },
+    // Alternate bypass catwalks over clogged auger hoppers
+    { x: 36,   y: 204, w: 132, oneWay: true, isBypass: true },
+    { x: 140,  y: 342, w: 142, oneWay: true, isBypass: true },
+    { x: 860,  y: 540, w: 146, oneWay: true, isBypass: true },
+    { x: 1052, y: 254, w: 136, oneWay: true, isBypass: true },
   ];
 
   // Adjustable narrow bridges between terrace platforms (drag handle or scroll to tilt)
@@ -1011,6 +1016,42 @@
     });
   }
 
+  function drawBypassCatwalks() {
+    platforms.forEach((p) => {
+      if (!p.isBypass) return;
+      ctx.save();
+      // Slim steel support struts down to the terrace
+      ctx.strokeStyle = "rgba(70, 74, 78, 0.72)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(p.x + 12, p.y + 4);
+      ctx.lineTo(p.x + 12, p.y + 62);
+      ctx.moveTo(p.x + p.w - 12, p.y + 4);
+      ctx.lineTo(p.x + p.w - 12, p.y + 62);
+      ctx.stroke();
+
+      // Timber bypass deck
+      ctx.fillStyle = "#8a6239";
+      ctx.strokeStyle = "#332212";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y - 3, p.w, 8, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle highlight lip
+      ctx.fillStyle = "#e3c088";
+      ctx.fillRect(p.x + 3, p.y - 2, p.w - 6, 2);
+
+      // Tiny bypass arrow label
+      ctx.fillStyle = "rgba(255, 240, 200, 0.75)";
+      ctx.font = "bold 9px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("BYPASS ⇄", p.x + p.w * 0.5, p.y - 8);
+      ctx.restore();
+    });
+  }
+
   function drawBridges() {
     bridges.forEach((b, i) => {
       const y1 = bridgeYAt(b, b.x1);
@@ -1656,6 +1697,7 @@
     drawReceivingPit();
     drawBucketElevator();
     drawSilos();
+    drawBypassCatwalks();
     drawBridges();
     drawHoppers();
     drawParticles();
