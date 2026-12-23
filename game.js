@@ -253,6 +253,29 @@
     { x: 1090, y: 316, minX: 950, maxX: 1244, vx: -125, r: 14, spin: 0 },
   ];
 
+  // Final marble delivery target bin on the bottom-right terrace
+  const deliveryTarget = { x: 1135, y: 606, w: 76, h: 44, pulse: 0 };
+
+  // Victory confetti particles
+  const confetti = [];
+  function spawnConfettiBurst(x, y, count = 48) {
+    const colors = ["#f5c451", "#5ab0b5", "#e85a3c", "#8fe394", "#fff3c4"];
+    for (let i = 0; i < count; i++) {
+      confetti.push({
+        x,
+        y,
+        vx: (Math.random() - 0.5) * 380,
+        vy: -160 - Math.random() * 280,
+        size: 4 + Math.random() * 5,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 10,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        life: 0,
+        maxLife: 2.2 + Math.random() * 1.4,
+      });
+    }
+  }
+
   // Falling grain particles & dust puffs
   const grains = [];
   const dust = [];
@@ -588,6 +611,7 @@
       h.jamTimer = 12;
     });
     marbles.length = 0;
+    confetti.length = 0;
     spawnMarble(bridges[0].x1 + 10, bridgeYAt(bridges[0], bridges[0].x1 + 10) - 12, 130);
     spawnMarble(bridges[1].x1 + 10, bridgeYAt(bridges[1], bridges[1].x1 + 10) - 12, 120);
     spawnMarble(bridges[2].x2 - 10, bridgeYAt(bridges[2], bridges[2].x2 - 10) - 12, -125);
@@ -911,6 +935,20 @@
         }
       }
 
+      // Final marble delivery target bin check
+      if (
+        Math.abs(m.x - deliveryTarget.x) < deliveryTarget.w * 0.5 &&
+        m.y >= deliveryTarget.y - deliveryTarget.h - 10 &&
+        m.y <= deliveryTarget.y + 4
+      ) {
+        state.marblesCollected += 1;
+        deliveryTarget.pulse = 1;
+        spawnDust(deliveryTarget.x, deliveryTarget.y - deliveryTarget.h, 8);
+        playTone(720 + (state.marblesCollected % 5) * 75, 0.12, "sine", 0.06);
+        marbles.splice(i, 1);
+        continue;
+      }
+
       // Player collection check (circle vs player body)
       const dx = m.x - pl.x;
       const dy = m.y - (pl.y - 26);
@@ -958,9 +996,29 @@
     const goalCars = state.dispatched >= 2;
     const doneCount = (goalMarbles ? 1 : 0) + (goalHoppers ? 1 : 0) + (goalCars ? 1 : 0);
     elGoalProgress.textContent = `${doneCount}/3`;
+    if (deliveryTarget.pulse > 0) {
+      deliveryTarget.pulse = Math.max(0, deliveryTarget.pulse - dt * 2.5);
+    }
+
+    // Update victory confetti
+    if (state.victory && Math.random() < 0.08) {
+      spawnConfettiBurst(160 + Math.random() * (VW - 320), 120 + Math.random() * 140, 10);
+    }
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const c = confetti[i];
+      c.life += dt;
+      c.vy += 420 * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vrot * dt;
+      if (c.life >= c.maxLife || c.y > VH + 20) confetti.splice(i, 1);
+    }
+
     if (doneCount === 3 && !state.victory) {
       state.victory = true;
       playDispatchWhistle();
+      spawnConfettiBurst(deliveryTarget.x, deliveryTarget.y - 60, 64);
+      spawnConfettiBurst(VW * 0.5, VH * 0.35, 64);
       showToast("FINAL LEVEL COMPLETE! Press R to replay", "#8fe394");
     }
     const activePhase = currentBarrierPhase();
@@ -1781,6 +1839,60 @@
     ctx.restore();
   }
 
+  function drawDeliveryTarget() {
+    const dtg = deliveryTarget;
+    const glow = 0.35 + Math.sin(state.time * 5) * 0.2 + dtg.pulse * 0.45;
+    ctx.save();
+    ctx.translate(dtg.x, dtg.y);
+
+    // Beacon halo
+    const g = ctx.createRadialGradient(0, -dtg.h * 0.6, 8, 0, -dtg.h * 0.6, 62);
+    g.addColorStop(0, `rgba(143, 227, 148, ${glow.toFixed(2)})`);
+    g.addColorStop(1, "rgba(143, 227, 148, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, -dtg.h * 0.6, 62, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass target funnel bin
+    ctx.fillStyle = "#5c8c58";
+    ctx.strokeStyle = "#223b20";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-dtg.w * 0.5, -dtg.h);
+    ctx.lineTo(dtg.w * 0.5, -dtg.h);
+    ctx.lineTo(dtg.w * 0.34, 0);
+    ctx.lineTo(-dtg.w * 0.34, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Top rim
+    ctx.fillStyle = "#e6c15c";
+    ctx.fillRect(-dtg.w * 0.52, -dtg.h - 4, dtg.w * 1.04, 7);
+
+    // Label
+    ctx.fillStyle = "#e8ffe8";
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("TARGET", 0, -dtg.h * 0.45);
+    ctx.fillText("BIN ↓", 0, -dtg.h - 10);
+
+    ctx.restore();
+  }
+
+  function drawConfetti() {
+    confetti.forEach((c) => {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      ctx.fillStyle = c.color;
+      ctx.globalAlpha = Math.max(0, 1 - c.life / c.maxLife);
+      ctx.fillRect(-c.size * 0.5, -c.size * 0.3, c.size, c.size * 0.6);
+      ctx.restore();
+    });
+  }
+
   function drawVictoryOverlay() {
     if (!state.victory) return;
     ctx.save();
@@ -1848,10 +1960,12 @@
     drawHoppers();
     drawParticles();
     drawTracksAndCar();
+    drawDeliveryTarget();
     drawHazards();
     drawMarbles();
     drawPlayer();
     drawToast();
+    drawConfetti();
     drawVictoryOverlay();
 
     ctx.restore();
