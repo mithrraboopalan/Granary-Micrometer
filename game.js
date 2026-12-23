@@ -683,9 +683,10 @@
     if (state.marbleSpawnTimer >= 3.2) {
       state.marbleSpawnTimer = 0;
       const spawnPoints = [
-        { x: 120 + Math.random() * 180, y: 240, vx: 55 + Math.random() * 45 },
-        { x: 960 + Math.random() * 200, y: 290, vx: -(55 + Math.random() * 45) },
-        { x: 520 + Math.random() * 340, y: 80, vx: (Math.random() > 0.5 ? 1 : -1) * (60 + Math.random() * 45) },
+        // Feed directly onto the West, Mid, and East calibrated bridges
+        { x: bridges[0].x1 + 10, y: bridgeYAt(bridges[0], bridges[0].x1 + 10) - 12, vx: 72 },
+        { x: bridges[1].x1 + 10, y: bridgeYAt(bridges[1], bridges[1].x1 + 10) - 12, vx: 64 },
+        { x: bridges[2].x2 - 10, y: bridgeYAt(bridges[2], bridges[2].x2 - 10) - 12, vx: -68 },
       ];
       const sp = spawnPoints[Math.floor(Math.random() * spawnPoints.length)];
       spawnMarble(sp.x, sp.y, sp.vx);
@@ -723,15 +724,18 @@
         }
       }
 
-      // Adjustable narrow bridge collisions (marbles roll along slope)
+      // Calibrated narrow bridge collisions (marbles stay smoothly seated & roll along slope)
       for (const b of bridges) {
         if (m.x >= b.x1 && m.x <= b.x2) {
           const by = bridgeYAt(b, m.x);
-          if (m.vy >= 0 && prevY + m.r <= by + 8 && m.y + m.r >= by - 2) {
+          const onBridge = m.y + m.r >= by - 3 && prevY + m.r <= by + 12;
+          if (m.vy >= 0 && onBridge) {
             m.y = by - m.r;
             const slope = (b.tilt * 2) / (b.x2 - b.x1);
-            m.vx += slope * 380 * dt;
-            m.vy = Math.abs(m.vy) > 95 ? -m.vy * 0.35 : 0;
+            m.vx += slope * 420 * dt;
+            // Gentle damping so rolling speed stays readable
+            m.vx = Math.max(-220, Math.min(220, m.vx));
+            m.vy = 0;
           }
         }
       }
@@ -948,6 +952,26 @@
       ctx.lineTo(b.x2, y2 - 3);
       ctx.stroke();
 
+      // Fine calibration tick marks along the bridge deck
+      const dx = b.x2 - b.x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      const nx = -dy / len;
+      const ny = dx / len;
+      const ticks = 10;
+      ctx.strokeStyle = "rgba(43, 29, 18, 0.72)";
+      ctx.lineWidth = 1.2;
+      for (let t = 1; t < ticks; t++) {
+        const u = t / ticks;
+        const tx = b.x1 + dx * u;
+        const ty = y1 + dy * u;
+        const tickLen = t === 5 ? 6 : 3.5;
+        ctx.beginPath();
+        ctx.moveTo(tx - nx * 2, ty - ny * 2);
+        ctx.lineTo(tx + nx * tickLen, ty + ny * tickLen);
+        ctx.stroke();
+      }
+
       // Center brass adjustment knob
       ctx.fillStyle = active ? "#a8eab0" : "#e6b850";
       ctx.strokeStyle = "#2b1d12";
@@ -961,6 +985,17 @@
       ctx.font = "bold 10px sans-serif";
       ctx.textAlign = "center";
       ctx.fillText("↕", h.x, h.y + 3.5);
+
+      // Calibrated grade readout badge
+      const deg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+      const label = Math.abs(deg) <= 1 ? "LEVEL" : `${deg > 0 ? "+" : ""}${deg}°`;
+      ctx.fillStyle = "rgba(38, 28, 19, 0.78)";
+      ctx.beginPath();
+      ctx.roundRect(h.x - 20, h.y + 12, 40, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = "#f5d487";
+      ctx.font = "bold 9px sans-serif";
+      ctx.fillText(label, h.x, h.y + 22);
     });
   }
 
